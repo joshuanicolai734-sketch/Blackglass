@@ -25,7 +25,8 @@ const e = estimate({ weight: 100, reps: 5, rpe: 8, round: 2.5 });
 console.log(`e1RM from 100 × 5 @ RPE 8: ${e.e1rm.toFixed(1)} kg (reliable=${e.reliable})`);
 console.log(`Planned 3 @ RPE 8: ${plannedLoad(e.e1rm, 3, 8, 2.5)} kg`);
 
-// 4. Rest timer: 3:00 preset, started at t=0, +30 s at 60 s, read at 120 s.
+// 4. Rest timer: 3:00 preset, started at t=0, two taps of +15 s at 60 s, read at 120 s.
 let t = start(idle(180), 0);
-t = adjust(t, 30, 60_000);
-console.log(`Rest: ${clock(left(t, 120_000))} left at 2:00 after +30 s`);
+t = adjust(t, 15, 60_000);
+t = adjust(t, 15, 60_000);
+console.log(`Rest: ${clock(left(t, 120_000))} left at 2:00 after two taps of +15 s`);

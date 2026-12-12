@@ -224,11 +224,15 @@ test("dots: equivalents run the formula backwards", () => {
   // Near the edge the window shifts inside the range, so it keeps five steps.
   const edge = score({ bodyweight: 148, result: 400, formula: "women" });
   assert.deepEqual(edge.equivalents.map((e) => e.bodyweight), [130, 135, 140, 145, 148, 150]);
-  // Past the edge, the row for the bodyweight the score used is the lifter's (230 kg is scored as 210 kg).
+  // Past the edge, the lifter's own row keeps their real bodyweight, and the edge row beside it needs the same result,
+  // because 230 kg is scored as 210 kg.
   const past = score({ bodyweight: 230, result: 800 });
   assert.equal(past.clamped, true);
-  assert.deepEqual(past.equivalents.map((e) => `${e.bodyweight}${e.own ? "*" : ""}`), ["190", "195", "200", "205", "210*"]);
-  assert.deepEqual(score({ bodyweight: 35, result: 200, formula: "women" }).equivalents.map((e) => `${e.bodyweight}${e.own ? "*" : ""}`), ["40*", "45", "50", "55", "60"]);
+  assert.deepEqual(past.equivalents.map((e) => `${e.bodyweight}${e.own ? "*" : ""}=${e.result}`),
+    ["190=783.5", "195=788", "200=792.5", "205=796.5", "210=800", "230*=800"]);
+  const light = score({ bodyweight: 35, result: 200, formula: "women" });
+  assert.deepEqual(light.equivalents.map((e) => `${e.bodyweight}${e.own ? "*" : ""}`), ["35*", "40", "45", "50", "55", "60"]);
+  assert.equal(light.equivalents[1].result, 200, "40 kg needs the same as 35 kg, which is scored as 40 kg");
 });
 
 test("dots: bad input gets a plain message", () => {

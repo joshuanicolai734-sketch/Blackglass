@@ -46,7 +46,8 @@ Read these as "if the session screen has sets with a load and reps, then…". Th
   session already knows the working set.
 - **Output:** the same ramp as `/tools/warm-up`: the empty bar × 10, then about 40 % × 5, 60 % × 3, 80 % × 2, and
   90 % × 1 when the work is 5 reps or fewer. Each set is rounded to a load the plates can make, with the plates per side.
-- **Done:** warm-up sets are ticked off but **don't count** as working sets. They aren't in "05 exercises / 12 sets".
+- **Done:** warm-up sets are ticked off but **shouldn't count** as working sets, so they'd stay out of a session's set total
+  (such as "05 exercises / 12 sets"). Whether that count includes warm-ups today can't be seen in the screen.
 - **Hidden** for bodyweight and machine exercises (the Ab Wheel Rollout, for example) and when the work is the empty bar
   or lighter. In that case `warmup()` already returns the message "start with it".
 
@@ -63,8 +64,8 @@ Read these as "if the session screen has sets with a load and reps, then…". Th
 
 - **Where:** a bar pinned above the bottom navigation during a session. It shows the countdown, **−15 s**, **+15 s**
   and **Skip**. Tapping it opens a full-screen countdown that can be read from the bench.
-- **Default rest:** per exercise if the programme sets one. Otherwise one of the website's presets (1:00, 1:30, 2:00,
-  3:00, 4:00), chosen once in settings. The 5 s to 15 min range matches `clampSeconds()`.
+- **Default rest:** per exercise, if the app's programmes store a rest time (unverified: see open question 1).
+  Otherwise one of the website's presets (1:00, 1:30, 2:00, 3:00, 4:00), chosen once in settings. The 5 s to 15 min range matches `clampSeconds()`.
 - **Keeps time correctly:** store the **end time**, not a ticking count (as `lib/tools/timer.ts` does). Then the
   timer is right after the screen locks, the app is backgrounded or the process is killed. On Android, the end should be a
   scheduled notification or alarm, so it fires with the app closed.
@@ -136,7 +137,10 @@ The implementer records evidence for each item:
 ## Open questions
 
 1. **Josh:** does the session screen look the way placement 1 to 3 assumes, with a load and reps per set and a tick to
-   finish a set? Only the Android source can answer this.
+   finish a set? Does a programme store a rest time per exercise? Only the Android source can answer these.
 2. **Josh:** should the app measure tool use at all? If yes, should it use the same event names as the website?
-3. **Lead:** are "Next-set load" and "Weekly volume" in scope for a first build, or later?
-4. **Lead:** does PR #14's Today module come back alongside this, or stay parked? (It's parked as of 26 Nov.)
+3. **Lead (decided 12 Dec):** not in a first build. The first build is the three tools above. Next-set load comes
+   second, because it builds on logged sets. Weekly volume follows once each app exercise is mapped to the website's
+   muscle list and that mapping is checked.
+4. **Lead (decided 12 Dec):** PR #14's Today module stays parked. These tools live in Train and in a session, not on
+   Today. Revisit it once the Android source shows the real Today screen.

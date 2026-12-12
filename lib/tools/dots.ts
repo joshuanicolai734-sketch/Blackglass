@@ -44,7 +44,8 @@ export type DotsResult =
       score: number;
       clamped: boolean;
       /** The same score at five nearby bodyweights in 5 kg steps, kept inside the formula’s range, plus the lifter’s own
-          bodyweight (`own`), where the score was worked out. */
+          bodyweight and result (`own`). Past the range, the own row is the real bodyweight and the edge row beside it
+          shows the same result, because the formula stops changing there. */
       equivalents: { bodyweight: number; result: number; own?: boolean }[];
     }
   | { ok: false; error: string; field: "bw" | "kg" | "f" };
@@ -59,8 +60,8 @@ export function score({ bodyweight, result, formula = "men" }: DotsInput): DotsR
   // Five 5 kg steps around the bodyweight the score used, shifted to stay inside the range near its edges.
   const start = Math.min(Math.max(Math.round(scored / 5) * 5 - 10, min), max - 20);
   const steps = [0, 5, 10, 15, 20].map((k) => start + k);
-  const rows = steps.includes(scored) ? steps : [...steps, scored].sort((a, b) => a - b);
+  const rows = steps.includes(bodyweight) ? steps : [...steps, bodyweight].sort((a, b) => a - b);
   const equivalents = rows.map((bw) =>
-    bw === scored ? { bodyweight: bw, result, own: true } : { bodyweight: bw, result: Math.round(resultFor(s, bw, formula) * 2) / 2 });
+    bw === bodyweight ? { bodyweight: bw, result, own: true } : { bodyweight: bw, result: Math.round(resultFor(s, bw, formula) * 2) / 2 });
   return { ok: true, score: s, clamped: scored !== bodyweight, equivalents };
 }

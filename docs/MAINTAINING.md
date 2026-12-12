@@ -69,6 +69,8 @@ Six free tools at `/tools`: a plate calculator, one-rep max and RPE, a warm-up b
   4. Add its `_view` and `_used` names to `db/events.ts` and `app/admin/page.tsx`.
 
   The hub and the sitemap pick it up from the list.
+- **For the app:** a proposal for the plate calculator, warm-up builder and rest timer inside the Android app, with
+  shared test vectors so its maths matches the website's, is in `studio/experiments/app-tools-spec/` (docs only).
 
 ## Design system
 
