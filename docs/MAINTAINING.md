@@ -186,11 +186,16 @@ CSS time tokens (`--t-load`, `--t-drive`, `--t-snap`) are read in JavaScript onl
 - **OG images and the social kit:** rendered from `social/` (see `social/README.md`).
 - **QR code on /get:** `node scripts/generate-qr.mjs`.
 
+## App sync (Supabase)
+
+`supabase/` holds the server side of the Android app's sync: one migration and its policy tests (Phase 3 of the Supabase sync build plan). The website doesn't use it. `supabase/README.md` covers what the phone sends and gets back, how to apply it to the development project, and `pnpm check:supabase`, which runs the tests on a throwaway local PostgreSQL. No keys belong in this repository.
+
 ## Checks before publishing
 
 ```sh
 pnpm lint && pnpm exec tsc --noEmit && pnpm build
 pnpm check:tools && pnpm check:enquiry && pnpm check:hosting
+pnpm check:supabase   # the app's sync schema; needs PostgreSQL 15 or later
 pnpm start &   # then, against the local build:
 pnpm check:v34 --pages http://127.0.0.1:8787
 ```

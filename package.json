@@ -16,6 +16,7 @@
     "check:v34": "node --experimental-strip-types --no-warnings scripts/check-v34.mjs",
     "check:tools": "node --experimental-strip-types --no-warnings --import ./tests/ts-resolve.mjs --test tests/tools.test.mjs",
     "check:enquiry": "ENQUIRY_SOURCE=public/site.js node --test tests/enquiry-feedback.test.mjs tests/enquiry-regression.test.mjs",
+    "check:supabase": "node scripts/check-supabase.mjs",
     "cf:migrate": "wrangler d1 migrations apply DB --remote --config dist/server/wrangler.json",
     "cf:deploy": "wrangler deploy --config dist/server/wrangler.json"
   },
