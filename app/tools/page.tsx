@@ -46,6 +46,7 @@ export default function ToolsPage() {
             <SectionHead title="About these tools" />
             <div className="prose">
               <p>They do the arithmetic lifters do in their heads, with the working shown on each page. Estimates are estimates: use them as a starting point and adjust to how the bar moves.</p>
+              <p>They work without signal, too. Open them once while you&rsquo;re online and your browser keeps a copy, so they still load in a basement gym. To keep them one tap away, add them to your home screen from your browser&rsquo;s menu.</p>
               {hasDownload ? (
                 <p>These tools are separate from the Blackglass app and don&rsquo;t need it. <a href="/get" data-track="cta_get_tools">Get Blackglass</a> for Android.</p>
               ) : (

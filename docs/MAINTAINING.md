@@ -69,6 +69,12 @@ Six free tools at `/tools`: a plate calculator, one-rep max and RPE, a warm-up b
   4. Add its `_view` and `_used` names to `db/events.ts` and `app/admin/page.tsx`.
 
   The hub and the sitemap pick it up from the list.
+- **Offline and home screen:**
+  - `public/tools-sw.js` is a service worker scoped to `/tools`, registered by `components/tools/offline.tsx` in production builds only. It never handles `/api/` or any page outside `/tools`.
+  - One online visit stores the seven tool pages and the files they use, so the tools work without signal. Pages come from the network first, falling back to the stored copy offline or after 3 seconds.
+  - Pages with a query string are never stored, because they hold what someone entered.
+  - `public/tools.webmanifest` (linked from `app/tools/layout.tsx`) makes "Add to home screen" open `/tools`. The rest of the site keeps `site.webmanifest`.
+  - To clear stored files, bump `VERSION` in the worker. To retire it, the worker's header comment says how.
 - **For the app:** a proposal for the plate calculator, warm-up builder and rest timer inside the Android app, with
   shared test vectors so its maths matches the website's, is in `studio/experiments/app-tools-spec/` (docs only).
 
