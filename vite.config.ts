@@ -75,7 +75,8 @@ export default defineConfig(async () => {
       ...(isCodexSeatbeltSandbox ? { watch: { useFsEvents: false, usePolling: true } } : {}),
     },
     plugins: [
-      vinext(),
+      // Pre-render every page that reads no request data; scripts/publish-static-pages.mjs then serves those as files.
+      vinext({ prerender: true }),
       sites({ mockAuth: !managedLinux }),
       cloudflare({
         viteEnvironment: { name: "rsc", childEnvironments: ["ssr"] },

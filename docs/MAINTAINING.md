@@ -200,6 +200,8 @@ pnpm start &   # then, against the local build:
 pnpm check:v34 --pages http://127.0.0.1:8787
 ```
 
+`pnpm build` ends by listing the pages served as static files. A page that reads cookies, headers or query strings is rendered by the Worker instead (`docs/HOSTING.md`, Static pages).
+
 Database changes: edit `db/schema.ts`, run `pnpm db:generate`, and commit the new file in `drizzle/`. Publishing applies it in production. Local steps are in `README.md → Local D1 migrations`.
 
 ## Production check
