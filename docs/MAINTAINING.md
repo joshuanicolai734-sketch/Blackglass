@@ -76,7 +76,10 @@ Six free tools at `/tools`: a plate calculator, one-rep max and RPE, a warm-up b
   - `public/tools.webmanifest` (linked from `app/tools/layout.tsx`) makes "Add to home screen" open `/tools`. The rest of the site keeps `site.webmanifest`.
   - To clear stored files, bump `VERSION` in the worker. To retire it, the worker's header comment says how.
 - **For the app:** a proposal for the plate calculator, warm-up builder and rest timer inside the Android app, with
-  shared test vectors so its maths matches the website's, is in `studio/experiments/app-tools-spec/` (docs only).
+  shared test vectors so its maths matches the website's, is in `studio/experiments/app-tools-spec/` (docs only). Its
+  `vectors.json` is generated from `lib/tools/`: after changing a tool's maths, regenerate it with
+  `node --experimental-strip-types --no-warnings --import ./tests/ts-resolve.mjs studio/experiments/app-tools-spec/vectors.mjs`
+  and review the diff. `pnpm check:tools` fails until you do.
 
 ## Design system
 

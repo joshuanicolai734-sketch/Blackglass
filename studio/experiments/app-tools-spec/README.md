@@ -110,8 +110,11 @@ The app can't import TypeScript, so the maths will be ported. To stop it driftin
    - **Warm-up:** skip a step that rounds onto the previous one or reaches the working load.
    - **Timer:** time left is rounded **up**, so it never shows 0:00 before it has ended.
    - **Strength:** Epley for the headline estimate. Brzycki only from 10 or fewer reps to failure.
-2. **Share test vectors, not code.** `tests/tools.test.mjs` and the table above are the conformance cases. A port passes
-   when it gives the same outputs. Any change to `lib/tools/` that changes an output should update both.
+2. **Share test vectors, not code.** `vectors.json` in this folder holds the conformance cases for the first build
+   (plates, nearest loads, warm-up and the rest timer) in one language-neutral file, including the table above. It's
+   generated from `lib/tools/` by `vectors.mjs`, and `pnpm check:tools` fails if it drifts. A port passes when it gives
+   the same outputs; the file's `about` says how to compare. Any change to `lib/tools/` that changes an output means
+   regenerating it and reviewing the diff.
 3. **Same limits and messages:** 500 kg maximum load, 1 to 20 reps for warm-ups, RPE 6 to 10, and the same plain error
    wording.
 
