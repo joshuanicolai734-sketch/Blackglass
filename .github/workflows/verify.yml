@@ -24,6 +24,13 @@ jobs:
       - run: pnpm lint
       - run: pnpm exec tsc --noEmit
       - run: pnpm build
+      - run: pnpm check:tools
+      - run: pnpm check:hosting
+      - run: pnpm check:enquiry
+      - name: Sync schema tests (throwaway local PostgreSQL; the runner image includes it)
+        run: pnpm check:supabase
+        env:
+          CHECK_SUPABASE_REQUIRED: '1'
       - name: Package source for Sites
         if: github.event_name == 'push'
         run: git archive --format=tar.gz HEAD | split -b 20m - blackglass-source.tar.gz.part-
