@@ -9,7 +9,8 @@
 --   display only), deleted (tombstone) and op_id (idempotency key of the last write).
 -- - The phone's own fields travel in data (jsonb), so this file doesn't guess the app's local columns. Promoting a
 --   field to a typed column is a later, additive migration, once the app's local schema has been read.
--- - Phones write through push_changes() and read through pull_changes(). Direct REST access obeys the same policies.
+-- - Phones write through push_changes() and read through pull_changes(), with pull_owner() to backfill a newly linked
+--   person and sync_info() to spot a cursor older than the purge. Direct REST access obeys the same policies.
 -- - No keys live here. The app ships only the project URL and the anon key; the service_role key stays in Supabase.
 --
 -- Tests: supabase/tests/policies.sql (four synthetic users), run by `pnpm check:supabase`.
@@ -146,6 +147,13 @@ create table private.sync_ops (
   created_at timestamptz not null default now(),
   primary key (user_id, op_id)
 );
+-- How far the nightly purge has removed deleted rows, in pull order (sync_info, purge).
+create table private.sync_state (
+  id boolean primary key default true check (id),
+  purged_tx bigint not null default 0,
+  purged_rev bigint not null default 0
+);
+insert into private.sync_state default values;
 create table private.conflict_log (
   id bigint generated always as identity primary key,
   table_name text not null,
@@ -543,19 +551,52 @@ end $$;
 -- Pull: every row the caller may see that was written after the cursor (since_tx, since_rev), in (tx, rev) order, up
 -- to max_rows (at most 1,000). Only rows from transactions older than every transaction still running are returned,
 -- so nothing can later commit behind the cursor. The phone keeps the last row's (tx, rev), pulls again until a page
--- comes back short, and starts from (0, 0) on a fresh install.
-create function public.pull_changes(since_tx bigint default 0, since_rev bigint default 0, max_rows integer default 500)
+-- comes back short, and starts from (0, 0) on a fresh install. Runs as the caller, so the policies decide every row.
+create function private.pull(since_tx bigint, since_rev bigint, max_rows integer, owner uuid, only_tables text[])
 returns table (table_name text, tx bigint, rev bigint, row_data jsonb)
 language plpgsql stable set search_path = '' as $$
 declare q text;
 begin
   if auth.uid() is null then raise exception 'Sign in first' using errcode = 'insufficient_privilege'; end if;
   select string_agg(format('select %1$L::text, r.tx, r.rev, to_jsonb(r) from public.%1$I r, horizon h
-                            where (r.tx, r.rev) > ($1, $2) and r.tx < h.xmin', t), ' union all ')
-    into q from unnest(private.synced_tables() || array['coach_links']) t;
+                            where (r.tx, r.rev) > ($1, $2) and r.tx < h.xmin%2$s', t,
+                           case when owner is null then '' else ' and r.owner_id = $4' end), ' union all ')
+    into q
+  from unnest(private.synced_tables() || case when owner is null then array['coach_links'] else '{}'::text[] end) t
+  where only_tables is null or t = any (only_tables);
+  if q is null then return; end if;
   return query execute 'with horizon as (select pg_snapshot_xmin(pg_current_snapshot())::text::bigint as xmin) '
                        || q || ' order by 2, 3 limit $3'
-    using coalesce(since_tx, 0), coalesce(since_rev, 0), least(greatest(coalesce(max_rows, 500), 1), 1000);
+    using coalesce(since_tx, 0), coalesce(since_rev, 0), least(greatest(coalesce(max_rows, 500), 1), 1000), owner;
+end $$;
+
+create function public.pull_changes(since_tx bigint default 0, since_rev bigint default 0, max_rows integer default 500)
+returns table (table_name text, tx bigint, rev bigint, row_data jsonb)
+language sql stable set search_path = '' as $$
+  select * from private.pull(since_tx, since_rev, max_rows, null, null)
+$$;
+
+-- Backfill: the rows one person owns that the caller may see, paged the same way from (0, 0). Rows a person wrote
+-- before a link existed were invisible when the phone's cursor passed them, so the normal pull never sends them. A phone
+-- runs this when a link becomes active (for the other person), or with only_tables => '{parq_responses}' when a client
+-- turns screening sharing on.
+create function public.pull_owner(owner uuid, since_tx bigint default 0, since_rev bigint default 0,
+                                  max_rows integer default 500, only_tables text[] default null)
+returns table (table_name text, tx bigint, rev bigint, row_data jsonb)
+language plpgsql stable set search_path = '' as $$
+begin
+  if owner is null then raise exception 'Name the person to backfill' using errcode = 'invalid_parameter_value'; end if;
+  return query select * from private.pull(since_tx, since_rev, max_rows, owner, only_tables);
+end $$;
+
+-- Checked at the start of each sync. If the phone's saved cursor is below (purged_tx, purged_rev), deletions it never
+-- saw have been purged: it pulls again from (0, 0) and drops synced rows that pull doesn't return, keeping its outbox.
+create function public.sync_info() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = 'insufficient_privilege'; end if;
+  return (select jsonb_build_object('purged_tx', s.purged_tx, 'purged_rev', s.purged_rev, 'server_time', now())
+          from private.sync_state s);
 end $$;
 
 -- Export my data (NZ Privacy Act 2020, IPP 6): every row the account owns, and the coach links it's part of.
@@ -607,13 +648,32 @@ declare
   t text;
   n bigint;
   tombstones bigint := 0;
+  mark_tx bigint;
+  mark_rev bigint;
+  last_tx bigint;
+  last_rev bigint;
 begin
+  select s.purged_tx, s.purged_rev into mark_tx, mark_rev from private.sync_state s;
   foreach t in array private.synced_tables() loop
     continue when t = 'profiles';
+    execute format('select r.tx, r.rev from public.%I r where r.deleted and r.updated_at < now() - interval ''90 days''
+                    order by r.tx desc, r.rev desc limit 1', t) into last_tx, last_rev;
+    if last_tx is not null and (last_tx, last_rev) > (mark_tx, mark_rev) then
+      mark_tx := last_tx;
+      mark_rev := last_rev;
+    end if;
     execute format('delete from public.%I where deleted and updated_at < now() - interval ''90 days''', t);
     get diagnostics n = row_count;
     tombstones := tombstones + n;
   end loop;
+  select l.tx, l.rev into last_tx, last_rev from public.coach_links l
+  where not l.active and (l.coach_id is null or l.client_id is null) and l.ended_at < now() - interval '90 days'
+  order by l.tx desc, l.rev desc limit 1;
+  if last_tx is not null and (last_tx, last_rev) > (mark_tx, mark_rev) then
+    mark_tx := last_tx;
+    mark_rev := last_rev;
+  end if;
+  update private.sync_state set purged_tx = mark_tx, purged_rev = mark_rev;
   delete from public.coach_links
   where not active and (coach_id is null or client_id is null) and ended_at < now() - interval '90 days';
   delete from private.sync_ops where created_at < now() - interval '7 days';
@@ -636,12 +696,14 @@ grant update (display_name, data, client_updated_at, op_id) on public.profiles t
 
 revoke execute on all functions in schema public from public, anon, authenticated;
 revoke execute on all functions in schema private from public, anon, authenticated;
-grant execute on function public.push_changes(jsonb), public.pull_changes(bigint, bigint, integer), public.create_invite(),
+grant execute on function public.push_changes(jsonb), public.pull_changes(bigint, bigint, integer),
+  public.pull_owner(uuid, bigint, bigint, integer, text[]), public.sync_info(), public.create_invite(),
   public.accept_invite(text, boolean), public.end_link(uuid), public.set_screening_sharing(uuid, boolean),
   public.export_my_data(), public.delete_my_account(text) to authenticated;
 grant execute on function private.synced_tables(), private.is_coach_of(uuid), private.coach_sees_screening(uuid),
   private.is_my_coach(uuid), private.rejected(uuid, text, jsonb), private.op_result(uuid),
   private.save_op_result(uuid, jsonb), private.log_conflict(text, uuid, uuid, text),
   private.writable_columns(text, jsonb, text, text[]), private.insert_row(text, jsonb),
-  private.update_row(text, uuid, jsonb), private.apply_change(jsonb, uuid) to authenticated;
+  private.update_row(text, uuid, jsonb), private.apply_change(jsonb, uuid),
+  private.pull(bigint, bigint, integer, uuid, text[]) to authenticated;
 -- grant_coach, revoke_coach and purge have no grants: they run only as the database owner.

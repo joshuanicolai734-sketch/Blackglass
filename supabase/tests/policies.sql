@@ -10,6 +10,8 @@
 \set client_a '00000000-0000-4000-8000-0000000000c1'
 \set coach_b  '00000000-0000-4000-8000-0000000000b1'
 \set client_u '00000000-0000-4000-8000-0000000000d1'
+\set coach_c  '00000000-0000-4000-8000-0000000000a2'
+\set client_c '00000000-0000-4000-8000-0000000000c2'
 
 create schema test;
 create table test.vars (k text primary key, v text);
@@ -18,7 +20,9 @@ create function test.who(name text) returns uuid language sql immutable as $$
   select case name when 'coach_a' then '00000000-0000-4000-8000-0000000000a1'
                    when 'client_a' then '00000000-0000-4000-8000-0000000000c1'
                    when 'coach_b' then '00000000-0000-4000-8000-0000000000b1'
-                   when 'client_u' then '00000000-0000-4000-8000-0000000000d1' end::uuid
+                   when 'client_u' then '00000000-0000-4000-8000-0000000000d1'
+                   when 'coach_c' then '00000000-0000-4000-8000-0000000000a2'
+                   when 'client_c' then '00000000-0000-4000-8000-0000000000c2' end::uuid
 $$;
 create function test.row(n int) returns uuid language sql immutable as $$
   select format('10000000-0000-4000-8000-%s', lpad(n::text, 12, '0'))::uuid
@@ -55,6 +59,8 @@ do $$ begin
   begin perform count(*) from public.profiles; raise exception 'anon read profiles'; exception when insufficient_privilege then null; end;
   begin perform public.pull_changes(0, 0, 10); raise exception 'anon called pull_changes'; exception when insufficient_privilege then null; end;
   begin perform public.push_changes('[]'::jsonb); raise exception 'anon called push_changes'; exception when insufficient_privilege then null; end;
+  begin perform public.pull_owner(test.who('client_a')); raise exception 'anon called pull_owner'; exception when insufficient_privilege then null; end;
+  begin perform public.sync_info(); raise exception 'anon called sync_info'; exception when insufficient_privilege then null; end;
   raise notice 'ok   signed out: no table and no function can be reached';
 end $$;
 reset role;
@@ -458,6 +464,12 @@ update private.conflict_log set logged_at = now() - interval '31 days' where row
 update public.coach_links set ended_at = now() - interval '91 days'
 where id in (select v::uuid from test.vars where k in ('link', 'link_b'));
 reset session_replication_role;
+-- The latest (tx, rev) among what will be purged: the old tombstone, or the link whose coach account was deleted.
+insert into test.vars
+select 'mark', format('%s/%s', m.tx, m.rev)
+from (select tx, rev from public.sessions where id = test.row(1)
+      union all select tx, rev from public.coach_links where id = (select v::uuid from test.vars where k = 'link_b')
+      order by 1 desc, 2 desc limit 1) m;
 do $$ declare r jsonb; begin
   r := private.purge();
   assert (r->>'tombstones')::int = 1, format('one tombstone is old enough: %s', r);
@@ -470,8 +482,141 @@ do $$ declare r jsonb; begin
   assert not exists (select 1 from public.coach_links where id = (select v::uuid from test.vars where k = 'link_b'))
      and exists (select 1 from public.coach_links where id = (select v::uuid from test.vars where k = 'link')),
      'an old link with a deleted side goes; an old link between two accounts stays';
+  assert (select format('%s/%s', s.purged_tx, s.purged_rev) from private.sync_state s) = (select v from test.vars where k = 'mark'),
+       'the purge records how far it removed deleted rows';
   raise notice 'ok   purge: only what''s past its time goes';
 end $$;
+set request.jwt.claim.sub = :'client_a';
+set role authenticated;
+do $$ declare info jsonb; begin
+  info := public.sync_info();
+  assert format('%s/%s', info->>'purged_tx', info->>'purged_rev') = (select v from test.vars where k = 'mark') and info ? 'server_time',
+       format('sync_info tells a phone how far deletions have been purged: %s', info);
+  raise notice 'ok   sync_info: a phone can tell when its cursor is older than the purge';
+end $$;
+reset role;
+
+-- Backfill. A coach's phone has already pulled past a client's older rows when they link, so its normal pull never
+-- sends them; pull_owner does, and screening answers once shared. The client's phone backfills the coach's profile.
+insert into auth.users (id, email) values (:'coach_c', 'coach-c@example.test'), (:'client_c', 'client-c@example.test');
+do $$ begin perform private.grant_coach('coach-c@example.test'); end $$;
+set request.jwt.claim.sub = :'client_c';
+set role authenticated;
+do $$ declare r jsonb; begin
+  r := public.push_changes(jsonb_build_array(test.change(40, 'sessions', 40, '{"data": {"name": "Old session"}}'),
+                                             test.change(41, 'parq_responses', 41, '{"data": {"answers": []}}')));
+  assert (select bool_and(e->>'status' = 'applied') from jsonb_array_elements(r) e), format('client C logs before any link: %s', r);
+end $$;
+reset role;
+set request.jwt.claim.sub = :'coach_c';
+set role authenticated;
+do $$ declare r jsonb; begin
+  r := public.push_changes(jsonb_build_array(
+    jsonb_build_object('op_id', test.opid(42), 'table', 'profiles', 'row_id', test.who('coach_c'),
+                       'base_rev', (select rev from public.profiles where id = test.who('coach_c')), 'payload', '{"display_name": "Coach C"}'::jsonb),
+    test.change(43, 'sessions', 43, '{"data": {"name": "Coach C training"}}')));
+  assert (select bool_and(e->>'status' = 'applied') from jsonb_array_elements(r) e), format('coach C names themselves and trains: %s', r);
+end $$;
+reset role;
+set request.jwt.claim.sub = :'client_c';
+set role authenticated;
+do $$ declare r jsonb; begin
+  r := public.push_changes(jsonb_build_array(test.change(44, 'sessions', 44, '{"data": {"name": "New session"}}')));
+  assert r->0->>'status' = 'applied', format('client C logs again: %s', r);
+end $$;
+do $$ declare c record; begin  -- a separate transaction, as each call from a phone is: a pull never sees its own writes
+  select q.tx, q.rev into c from public.pull_changes(0, 0, 1000) with ordinality q(t, tx, rev, d, n) order by q.n desc limit 1;
+  insert into test.vars values ('client_c_cursor', format('%s/%s', c.tx, c.rev));
+end $$;
+reset role;
+set request.jwt.claim.sub = :'coach_c';
+set role authenticated;
+do $$ declare c record; begin
+  select q.tx, q.rev into c from public.pull_changes(0, 0, 1000) with ordinality q(t, tx, rev, d, n) order by q.n desc limit 1;
+  insert into test.vars values ('coach_c_cursor', format('%s/%s', c.tx, c.rev)), ('code_c', public.create_invite()->>'code');
+end $$;
+reset role;
+set request.jwt.claim.sub = :'client_c';
+set role authenticated;
+do $$ declare r jsonb; begin
+  r := public.accept_invite((select v from test.vars where k = 'code_c'));
+  assert (r->>'ok')::boolean, format('client C accepts coach C: %s', r);
+  insert into test.vars values ('link_c', r->'link'->>'id');
+end $$;
+reset role;
+set request.jwt.claim.sub = :'coach_c';
+set role authenticated;
+do $$ declare cur text[] := string_to_array((select v from test.vars where k = 'coach_c_cursor'), '/'); got text[]; c record; begin
+  select array_agg(coalesce(q.d->'data'->>'name', q.t) order by q.n) into got
+  from public.pull_changes(cur[1]::bigint, cur[2]::bigint, 1000) with ordinality q(t, tx, rev, d, n);
+  assert 'coach_links' = any (got) and 'New session' = any (got) and not ('Old session' = any (got)),
+       format('the normal pull brings the link and newer rows, but not the client''s older ones: %s', got);
+  select q.tx, q.rev into c from public.pull_changes(cur[1]::bigint, cur[2]::bigint, 1000) with ordinality q(t, tx, rev, d, n)
+  order by q.n desc limit 1;
+  update test.vars set v = format('%s/%s', c.tx, c.rev) where k = 'coach_c_cursor';
+  select array_agg(z.v order by z.v) into got  -- sorted: the screening flag re-stamped the profile after "Old session"
+  from (select q.t || ':' || coalesce(q.d->'data'->>'name', q.d->>'id') v
+        from public.pull_owner(test.who('client_c'), 0, 0, 1000) with ordinality q(t, tx, rev, d, n)) z;
+  assert got = array['profiles:' || test.who('client_c'), 'sessions:New session', 'sessions:Old session'],
+       format('pull_owner backfills the client''s rows, without unshared screening answers: %s', got);
+  raise notice 'ok   backfill: a new link''s older rows come through pull_owner, screening answers stay unshared';
+end $$;
+reset role;
+set request.jwt.claim.sub = :'client_c';
+set role authenticated;
+do $$ declare cur text[] := string_to_array((select v from test.vars where k = 'client_c_cursor'), '/'); got text[]; begin
+  assert not exists (select 1 from public.pull_changes(cur[1]::bigint, cur[2]::bigint, 1000) q where q.table_name = 'profiles'),
+       'the client''s normal pull doesn''t bring the coach''s profile: it was written before the client''s cursor';
+  select array_agg(q.t || ':' || coalesce(q.d->>'display_name', q.d->'data'->>'name') order by q.n) into got
+  from public.pull_owner(test.who('coach_c'), 0, 0, 1000) with ordinality q(t, tx, rev, d, n);
+  assert got = array['profiles:Coach C'], format('pull_owner brings the coach''s profile and nothing else of theirs: %s', got);
+  assert (public.set_screening_sharing((select v::uuid from test.vars where k = 'link_c'), true)->>'ok')::boolean, 'sharing turns on';
+end $$;
+reset role;
+set request.jwt.claim.sub = :'coach_c';
+set role authenticated;
+do $$ declare cur text[] := string_to_array((select v from test.vars where k = 'coach_c_cursor'), '/'); got text[]; begin
+  select array_agg(q.t order by q.n) into got from public.pull_changes(cur[1]::bigint, cur[2]::bigint, 1000) with ordinality q(t, tx, rev, d, n);
+  assert got = array['coach_links'], format('turning sharing on syncs only the link: %s', got);
+  select array_agg(q.t || ':' || (q.d->>'id') order by q.n) into got
+  from public.pull_owner(test.who('client_c'), 0, 0, 1000, array['parq_responses']) with ordinality q(t, tx, rev, d, n);
+  assert got = array['parq_responses:' || test.row(41)], format('pull_owner backfills the screening answers once shared: %s', got);
+  raise notice 'ok   backfill: shared screening answers come through pull_owner; the client gets the coach''s profile';
+end $$;
+reset role;
+-- The client ends the link: nothing to backfill. A new link brings it all back, screening answers unshared again.
+set request.jwt.claim.sub = :'client_c';
+set role authenticated;
+do $$ begin
+  assert (public.end_link((select v::uuid from test.vars where k = 'link_c'))->>'ok')::boolean, 'client C ends the link';
+end $$;
+reset role;
+set request.jwt.claim.sub = :'coach_c';
+set role authenticated;
+do $$ begin
+  assert not exists (select 1 from public.pull_owner(test.who('client_c'), 0, 0, 1000)), 'an ended link backfills nothing';
+  update test.vars set v = public.create_invite()->>'code' where k = 'code_c';
+end $$;
+reset role;
+set request.jwt.claim.sub = :'client_c';
+set role authenticated;
+do $$ begin
+  assert (public.accept_invite((select v from test.vars where k = 'code_c'))->>'ok')::boolean, 'client C links again';
+end $$;
+reset role;
+set request.jwt.claim.sub = :'coach_c';
+set role authenticated;
+do $$ begin
+  assert (select count(*) from public.pull_owner(test.who('client_c'), 0, 0, 1000)) = 3,
+       'a re-made link backfills the profile and both sessions again, without the screening answers';
+  begin
+    perform public.pull_owner(null);
+    raise exception 'pull_owner ran without a person';
+  exception when invalid_parameter_value then null;
+  end;
+  raise notice 'ok   backfill: an ended link backfills nothing; a re-made link backfills again';
+end $$;
+reset role;
 
 -- The next two checks need a second connection, so they use dblink (in PostgreSQL's contrib) when it's there.
 select exists (select 1 from pg_available_extensions where name = 'dblink') and :{?sockdir} as two_connections \gset
