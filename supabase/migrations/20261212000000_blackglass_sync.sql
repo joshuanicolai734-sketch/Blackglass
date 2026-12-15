@@ -589,13 +589,21 @@ begin
   return query select * from private.pull(since_tx, since_rev, max_rows, owner, only_tables);
 end $$;
 
--- Checked at the start of each sync. If the phone's saved cursor is below (purged_tx, purged_rev), deletions it never
--- saw have been purged: it pulls again from (0, 0) and drops synced rows that pull doesn't return, keeping its outbox.
+-- Called at the start of each sync.
+-- - purged_tx, purged_rev: how far the nightly purge has removed deleted rows. If the phone's saved cursor isn't (0, 0)
+--   and is below this, deletions it never saw are gone: it pulls again from (0, 0) and drops synced rows that pull
+--   doesn't return, keeping its outbox.
+-- - horizon_tx: every transaction before it had finished when sync_info ran, so the pull that follows returns every row
+--   from them that the phone may see. After its last page the phone saves max(last row, (horizon_tx, 0)). A quiet
+--   phone's cursor then still moves forward, and it rebuilds only when deletions it never saw have been purged; with
+--   the last row alone, a user who writes nothing stays below anyone's newer purged row and rebuilds on every sync.
 create function public.sync_info() returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 begin
   if auth.uid() is null then raise exception 'Sign in first' using errcode = 'insufficient_privilege'; end if;
-  return (select jsonb_build_object('purged_tx', s.purged_tx, 'purged_rev', s.purged_rev, 'server_time', now())
+  return (select jsonb_build_object('purged_tx', s.purged_tx, 'purged_rev', s.purged_rev,
+                                    'horizon_tx', pg_snapshot_xmin(pg_current_snapshot())::text::bigint,
+                                    'server_time', now())
           from private.sync_state s);
 end $$;
 

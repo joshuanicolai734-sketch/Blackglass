@@ -52,10 +52,13 @@ Readiness and check-ins allow one live entry per client per day. If two phones e
 
 Pull returns every row the caller may see that was written after the cursor `(since_tx, since_rev)`, as `{ table_name, tx, rev, row_data }`. Rows come in `(tx, rev)` order, up to `max_rows` (at most 1,000).
 
-1. At the start of each sync, call `rpc('sync_info')`. If the saved cursor isn't `(0, 0)` and is below `(purged_tx, purged_rev)`, deletions the phone never saw have since been purged (tombstones go after 90 days). The phone then rebuilds: it pulls from `(0, 0)`, drops synced rows that pull doesn't return, and keeps its outbox.
-2. Apply each row by `id`. If `deleted` is true, remove it locally.
-3. Save the last row's `(tx, rev)`.
-4. Pull again until a page comes back short.
+1. At the start of each sync, call `rpc('sync_info')`. It returns `purged_tx`, `purged_rev` and `horizon_tx`.
+2. If the saved cursor isn't `(0, 0)` and is below `(purged_tx, purged_rev)`, deletions the phone never saw have since been purged (tombstones go after 90 days). The phone then rebuilds: it pulls from `(0, 0)`, drops synced rows that pull doesn't return, and keeps its outbox.
+3. Apply each row by `id`. If `deleted` is true, remove it locally.
+4. Pull again from the last row's `(tx, rev)` until a page comes back short.
+5. Save the cursor as the larger of the last row's `(tx, rev)` and `(horizon_tx, 0)`.
+
+Every transaction before `horizon_tx` had finished when `sync_info` ran, so the pull returned every row from them the phone may see. Saving the larger of the two keeps a quiet phone's cursor moving. Saving the last row alone would leave a user who writes nothing below anyone else's newer purged row, and their phone would rebuild on every sync. The tests run this loop for a quiet user.
 
 - **Fresh install:** start from `(0, 0)`.
 - **New links and sharing need a backfill.** Rows a person wrote before a link existed were invisible when the phone's cursor passed them, so the normal pull never sends them. When a pulled `coach_links` row shows a link the phone hasn't held as active, it backfills the other person with `rpc('pull_owner', { owner, since_tx, since_rev, max_rows })`:
@@ -64,6 +67,8 @@ Pull returns every row the caller may see that was written after the cursor `(si
   - the saved cursor stays as it was.
 
   When `share_screening` turns on, the coach's phone backfills just the answers, with `only_tables: ['parq_responses']`. Rows that arrive twice change nothing.
+
+  During a pull from `(0, 0)` (a fresh install or a rebuild), the phone skips the backfill for a link whose `tx` is below that sync's `horizon_tx`. That link was already active when the pull began, so the pull returns its rows anyway. A link made while the pages were coming in still gets its backfill.
 - **Ended coach links:** a `coach_links` row with `active: false` tells the phone to clear what it holds of the other person. When the link ended because an account was deleted, that side of the row is null, so the phone finds the person by the link's `id`.
 - **Open transactions:** pulls wait for every transaction that's still writing, so a write transaction left open (a stuck connection, a long scheduled job) holds every phone's pull back until it ends. Keep scheduled jobs short; the nightly purge takes well under a second at this size.
 - **One call per transaction:** a pull never returns rows written in its own transaction. Each RPC from a phone is its own transaction, so this only matters in SQL scripts.

@@ -35,6 +35,35 @@ returns jsonb language sql immutable as $$
   select jsonb_strip_nulls(jsonb_build_object('op_id', test.opid(op), 'table', tbl, 'row_id', test.row(row_n),
                                               'op', kind, 'base_rev', base_rev, 'payload', payload))
 $$;
+-- The phone's sync loop from supabase/README.md, for the signed-in user: sync_info, rebuild from (0, 0) if the saved
+-- cursor is below the purge mark, pull in pages of 3 until one comes back short, then save max(last row, horizon).
+create function test.sync(saved text) returns jsonb language plpgsql as $$
+declare
+  info jsonb := public.sync_info();
+  c bigint[] := string_to_array(saved, '/')::bigint[];
+  rebuilt boolean := false;
+  got int;
+  pulled int := 0;
+  p record;
+begin
+  if c <> array[0, 0]::bigint[] and row(c[1], c[2]) < row((info->>'purged_tx')::bigint, (info->>'purged_rev')::bigint) then
+    rebuilt := true;
+    c := array[0, 0]::bigint[];
+  end if;
+  loop
+    got := 0;
+    for p in select * from public.pull_changes(c[1], c[2], 3) loop
+      got := got + 1;
+      pulled := pulled + 1;
+      c := array[p.tx, p.rev];
+    end loop;
+    exit when got < 3;
+  end loop;
+  if row(c[1], c[2]) < row((info->>'horizon_tx')::bigint, 0::bigint) then
+    c := array[(info->>'horizon_tx')::bigint, 0];
+  end if;
+  return jsonb_build_object('rebuilt', rebuilt, 'rows', pulled, 'cursor', format('%s/%s', c[1], c[2]));
+end $$;
 grant usage on schema test to authenticated;
 grant select, insert, update on test.vars to authenticated;
 grant execute on all functions in schema test to authenticated;
@@ -490,9 +519,36 @@ set request.jwt.claim.sub = :'client_a';
 set role authenticated;
 do $$ declare info jsonb; begin
   info := public.sync_info();
-  assert format('%s/%s', info->>'purged_tx', info->>'purged_rev') = (select v from test.vars where k = 'mark') and info ? 'server_time',
+  assert format('%s/%s', info->>'purged_tx', info->>'purged_rev') = (select v from test.vars where k = 'mark')
+     and (info->>'horizon_tx')::bigint > (info->>'purged_tx')::bigint and info ? 'server_time',
        format('sync_info tells a phone how far deletions have been purged: %s', info);
   raise notice 'ok   sync_info: a phone can tell when its cursor is older than the purge';
+end $$;
+reset role;
+
+-- A quiet phone. Coach A (a client since revoke_coach) has written nothing since before the purged rows, so their
+-- newest row is below the purge mark. Saving max(last row, horizon) after each sync, the first sync is a normal pull,
+-- the next ones pull nothing, and none rebuilds. A cursor from before the purged deletions rebuilds once.
+set request.jwt.claim.sub = :'coach_a';
+set role authenticated;
+do $$ declare s jsonb; last_row bigint[]; mark bigint[] := string_to_array((select v from test.vars where k = 'mark'), '/')::bigint[]; begin
+  select array[q.tx, q.rev] into last_row from public.pull_changes(0, 0, 1000) with ordinality q(t, tx, rev, d, n) order by q.n desc limit 1;
+  assert row(last_row[1], last_row[2]) < row(mark[1], mark[2]),
+       'coach A''s newest row is older than the purge mark, so a last-row cursor would rebuild on every sync';
+  s := test.sync('0/0');
+  assert not (s->>'rebuilt')::boolean and (s->>'rows')::int > 0, format('a fresh install pulls everything: %s', s);
+  insert into test.vars values ('quiet_cursor', s->>'cursor');
+end $$;
+do $$ declare s jsonb; begin
+  s := test.sync((select v from test.vars where k = 'quiet_cursor'));
+  assert not (s->>'rebuilt')::boolean and (s->>'rows')::int = 0, format('the next sync neither rebuilds nor re-sends anything: %s', s);
+  s := test.sync(s->>'cursor');
+  assert not (s->>'rebuilt')::boolean, format('nor does the one after: %s', s);
+  s := test.sync('1/1');
+  assert (s->>'rebuilt')::boolean, format('a cursor from before the purged deletions rebuilds: %s', s);
+  s := test.sync(s->>'cursor');
+  assert not (s->>'rebuilt')::boolean, format('once, and then syncs normally: %s', s);
+  raise notice 'ok   quiet phone: no rebuild loop; a cursor older than the purge rebuilds once';
 end $$;
 reset role;
 
