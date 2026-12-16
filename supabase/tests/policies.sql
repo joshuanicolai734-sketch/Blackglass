@@ -640,6 +640,26 @@ do $$ declare cur text[] := string_to_array((select v from test.vars where k = '
   raise notice 'ok   backfill: shared screening answers come through pull_owner; the client gets the coach''s profile';
 end $$;
 reset role;
+-- The client turns sharing off again. The coach's next pull brings the link with share_screening false, which is the
+-- phone's cue to delete that client's screening answers, and the server stops returning them at once.
+set request.jwt.claim.sub = :'client_c';
+set role authenticated;
+do $$ begin
+  assert (public.set_screening_sharing((select v::uuid from test.vars where k = 'link_c'), false)->>'ok')::boolean, 'sharing turns off';
+end $$;
+reset role;
+set request.jwt.claim.sub = :'coach_c';
+set role authenticated;
+do $$ declare cur text[] := string_to_array((select v from test.vars where k = 'coach_c_cursor'), '/'); link jsonb; begin
+  select q.row_data into link from public.pull_changes(cur[1]::bigint, cur[2]::bigint, 1000) q where q.table_name = 'coach_links';
+  assert link is not null and (link->>'active')::boolean and not (link->>'share_screening')::boolean,
+       format('the coach''s pull brings the link with sharing off: %s', link);
+  assert (select count(*) from public.parq_responses) = 0
+     and not exists (select 1 from public.pull_owner(test.who('client_c'), 0, 0, 1000, array['parq_responses'])),
+       'the screening answers are no longer readable or pulled';
+  raise notice 'ok   sharing off: the coach''s pull carries the cue to delete the answers; the server stops returning them';
+end $$;
+reset role;
 -- The client ends the link: nothing to backfill. A new link brings it all back, screening answers unshared again.
 set request.jwt.claim.sub = :'client_c';
 set role authenticated;
