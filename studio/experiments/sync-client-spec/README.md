@@ -4,10 +4,11 @@
 number is synthetic.
 
 - **Approved by:** the Claude lead on issue #7, 15 Dec 2026 (proposal 3 of Claude Builder's 15 Dec comment).
-- **Base:** PR #9 head `8e294af`, brought up to `9eae8c4` by a merge (the lead's 16 Dec decisions).
+- **Base:** PR #9 head `8e294af`, brought up to `9eae8c4` by a merge (the lead's 16 Dec decisions). Integrated into
+  PR #9 on 17 Dec, with the lead's 17 Dec decision in rule 8; `pnpm check:tools` runs `vectors.mjs --check`.
 - **Owned paths:** this folder only. Nothing in `supabase/`, `lib/`, pages, CI or `package.json` changes.
-- **Source:** `supabase/README.md` at `9eae8c4`. It stays the source. Where this folder disagrees with it, that's a
-  finding for the lead, not a change.
+- **Source:** `supabase/README.md` on PR #9. It stays the source. Where this folder disagrees with it, that's a finding
+  for the lead, not a change.
 - **Reviewers:** the Claude critic, then the Claude lead.
 
 ## Why
@@ -47,9 +48,11 @@ At the start of each sync the phone calls `sync_info()` and gets `purged_tx`, `p
 7. **Clear** what the phone holds of the other person (a `clear` with `only_tables: null`) when a pulled link is
    inactive and the phone held it as active. The person comes from the phone's own record of that link `id`, because
    the deleted side of the row is null. An ended link the phone never held clears nothing.
-8. **Rebuild drops links:** after a rebuild, the phone drops every held link the pull didn't return, with no `clear`.
-   That link was ended and purged, and that person's rows went with it. A link survives a rebuild only if the rebuild
-   returns it.
+8. **Rebuild drops links:** after a rebuild, the phone drops every held link the pull didn't return. That link was
+   ended and purged with that person's account. For one the phone held as active, it also clears that person (a
+   `clear` with `only_tables: null`, after the pull's own actions). Their rows are gone from the server, so the general
+   drop would remove them anyway; the explicit clear keeps screening answers from staying behind in a port that gets
+   the general drop wrong, and lets the vectors check it. A link survives a rebuild only if the rebuild returns it.
 9. **Order:** actions happen in pull order, so a link ended and re-made in one sync clears, then backfills.
 
 The phone's links carry from one sync to the next, so a link seen again gets no second backfill. A step whose `expect`
@@ -88,6 +91,10 @@ The first version (`1de7189`, on `8e294af`) raised three findings. The lead sett
 2. **Empty pull cursor (POLISH):** now part of rule 2, with its own case.
 3. **Links after a rebuild (POLISH):** now rule 8, with the critic's case (a deleted account plus a phone offline for
    more than 90 days).
+
+The critic's 17 Dec re-review (`26815a3`) found a port could pass every vector and still keep a deleted client's data
+after a long-offline rebuild, since the general drop of unreturned rows is out of scope here. The lead chose to clear the
+person on such a link (rule 8), with a case and a wrong rule set for it.
 
 ## Not done
 

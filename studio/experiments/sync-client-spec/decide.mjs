@@ -1,4 +1,5 @@
-// Reference decisions for the phone side of Blackglass sync (Phase 4), restated from supabase/README.md at 9eae8c4.
+// Reference decisions for the phone side of Blackglass sync (Phase 4), restated from supabase/README.md on PR #9
+// (as of the lead's 17 Dec integration).
 // Pure functions: no network, no Supabase client, no clock. The README stays the source; where this file and the
 // README disagree, that's a finding, not a reason to change either quietly.
 //
@@ -15,7 +16,8 @@ export const README = Object.freeze({
   skipBelowHorizonOnFullPull: true, // during a pull from (0, 0), no backfill for a link whose tx < horizon_tx
   clearByLinkId: true, // an ended link clears the other person, found by the link's id (a side may be null)
   clearOnSharingOff: true, // coach: delete the client's parq_responses when a held link's share_screening goes true -> false
-  dropUnreturnedOnRebuild: true, // after a rebuild, drop held links the pull didn't return, with no clear
+  dropUnreturnedOnRebuild: true, // after a rebuild, drop held links the pull didn't return
+  clearUnreturnedOnRebuild: true, // ...and clear the person on one that was held as active (lead, 17 Dec)
 });
 
 export const ZERO = Object.freeze({ tx: 0, rev: 0 });
@@ -85,12 +87,20 @@ export function syncOnce({ me, saved, held, info, rows }, rules = README) {
   const fullPull = isZero(from);
   const links = linkActions({ me, held, rows, fullPull, horizonTx: info.horizon_tx }, rules);
   let next = links.held;
+  const actions = [...links.actions];
   if (rebuild && rules.dropUnreturnedOnRebuild) {
-    // README "Pull", step 2: links count as synced rows. One the rebuild didn't return was ended and purged, and that
-    // person's rows went with it, so the phone drops the link and clears nothing more.
+    // README "Pull", step 2: links count as synced rows. One the rebuild didn't return was ended and purged with that
+    // person's account. The phone drops the link and, for one it held as active, clears that person. Their rows are gone
+    // from the server too, so the general drop would remove them; the explicit clear keeps health data from staying
+    // behind in a port that gets the general drop wrong, and lets these vectors check it.
     const returned = new Set(rows.filter((r) => r.table_name === "coach_links").map((r) => r.row_data.id));
+    for (const [id, l] of Object.entries(next)) {
+      if (!returned.has(id) && l.active && rules.clearUnreturnedOnRebuild) {
+        actions.push({ do: "clear", link_id: id, person: l.coach_id === me ? l.client_id : l.coach_id, only_tables: null });
+      }
+    }
     next = Object.fromEntries(Object.entries(next).filter(([id]) => returned.has(id)));
   }
   const save = cursorAfterPull(from, rows.length ? rows[rows.length - 1] : null, info, rules);
-  return { rebuild, pullFrom: from, actions: links.actions, save, held: next };
+  return { rebuild, pullFrom: from, actions, save, held: next };
 }
