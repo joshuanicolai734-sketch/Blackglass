@@ -1,7 +1,7 @@
 // Portable decision vectors for the phone side of Blackglass sync (README.md in this folder). Each case gives what the
 // phone holds and what the server returns, and the expected decisions: rebuild or not, where the pull starts, the
 // backfills and clears in order, and the cursor to save. The expectations below are written by hand from
-// supabase/README.md at 8e294af, not generated, so a change to decide.mjs that moves a decision fails here.
+// supabase/README.md at 9eae8c4, not generated, so a change to decide.mjs that moves a decision fails here.
 //
 // Synthetic ids and numbers only. Run from the repository root:
 //   node studio/experiments/sync-client-spec/vectors.mjs          writes vectors.json
@@ -34,10 +34,12 @@ const info = (purged_tx, purged_rev, horizon_tx) => ({ purged_tx, purged_rev, ho
 const c = (tx, rev) => ({ tx, rev });
 const held = (coach, client, active, share = false) => ({ coach_id: coach, client_id: client, active, share_screening: share });
 const backfill = (link_id, owner, only_tables = null) => ({ do: "pull_owner", link_id, owner, only_tables });
-const clear = (link_id, person) => ({ do: "clear", link_id, person });
+const clear = (link_id, person, only_tables = null) => ({ do: "clear", link_id, person, only_tables });
+const SCREENING = ["parq_responses"];
 
 // A case is one phone over one or more syncs. Each step gives sync_info and the rows of every pull_changes page, in
-// (tx, rev) order. The phone carries its saved cursor and links from one step to the next.
+// (tx, rev) order. The phone carries its saved cursor and links from one step to the next. A step whose `expect` has
+// `held` also checks the phone's links after that sync.
 const cases = [
   // ---- Cursor and rebuild ----
   { name: "fresh install, nothing on the server: save the horizon", me: CLIENT, saved: c(0, 0), held: {},
@@ -74,9 +76,10 @@ const cases = [
         expect: { rebuild: false, pullFrom: c(210, 1), actions: [], save: c(220, 0) } },
       { info: info(0, 0, 230), rows: [link(225, 4, L1, { share: true })],
         expect: { rebuild: false, pullFrom: c(220, 0), actions: [backfill(L1, CLIENT, ["parq_responses"])], save: c(230, 0) } },
-      // The README gives no action when sharing turns off. See finding 1 in README.md.
+      // Sharing turned off: the coach's phone deletes that client's screening answers (lead's 16 Dec decision 1).
       { info: info(0, 0, 240), rows: [link(235, 5, L1)],
-        expect: { rebuild: false, pullFrom: c(230, 0), actions: [], save: c(240, 0) } },
+        expect: { rebuild: false, pullFrom: c(230, 0), actions: [clear(L1, CLIENT, SCREENING)], save: c(240, 0),
+          held: { [L1]: held(COACH, CLIENT, true, false) } } },
       { info: info(0, 0, 250), rows: [row(244, 1), link(245, 6, L1, { active: false })],
         expect: { rebuild: false, pullFrom: c(240, 0), actions: [clear(L1, CLIENT)], save: c(250, 0) } },
       { info: info(0, 0, 260), rows: [link(255, 7, L2)],
@@ -106,6 +109,10 @@ const cases = [
       { info: info(0, 0, 230), rows: [link(225, 3, L1, { coach: null, active: false, share: true })],
         expect: { rebuild: false, pullFrom: c(220, 0), actions: [clear(L1, COACH)], save: c(230, 0) } },
     ] },
+  { name: "client: sharing turned off needs nothing on the client's phone", me: CLIENT, saved: c(300, 0),
+    held: { [L1]: held(COACH, CLIENT, true, true) },
+    steps: [{ info: info(0, 0, 320), rows: [link(310, 1, L1)],
+      expect: { rebuild: false, pullFrom: c(300, 0), actions: [], save: c(320, 0) } }] },
 
   // ---- Pulls from (0, 0) ----
   { name: "fresh install: skip backfills for links below the horizon; a link at or above it still gets one", me: COACH, saved: c(0, 0), held: {},
@@ -115,12 +122,34 @@ const cases = [
     held: { [L1]: held(COACH, CLIENT, true), [L4]: held(COACH, CLIENT, true) },
     steps: [{ info: info(60, 2, 500), rows: [link(400, 1, L4, { active: false }), link(410, 2, L1, { share: true })],
       expect: { rebuild: true, pullFrom: c(0, 0), actions: [clear(L4, CLIENT)], save: c(500, 0) } }] },
+  { name: "rebuild: sharing that turned off still clears the answers; the horizon skip is for backfills only", me: COACH, saved: c(50, 1),
+    held: { [L1]: held(COACH, CLIENT, true, true) },
+    steps: [{ info: info(60, 2, 500), rows: [link(410, 3, L1)],
+      expect: { rebuild: true, pullFrom: c(0, 0), actions: [clear(L1, CLIENT, SCREENING)], save: c(500, 0),
+        held: { [L1]: held(COACH, CLIENT, true, false) } } }] },
+  // The critic's 16 Dec case: the client deleted their account and the coach's phone was offline for more than 90 days,
+  // so the ended link was purged. The rebuild doesn't return it, so the phone drops it (lead's 16 Dec decision 2).
+  { name: "rebuild: a held link the pull doesn't return is dropped, with no clear", me: COACH, saved: c(50, 1),
+    held: { [L1]: held(COACH, CLIENT, true), [L2]: held(COACH, CLIENT, true) },
+    steps: [{ info: info(60, 2, 500), rows: [row(390, 1), link(410, 2, L2)],
+      expect: { rebuild: true, pullFrom: c(0, 0), actions: [], save: c(500, 0),
+        held: { [L2]: held(COACH, CLIENT, true) } } }] },
   { name: "rebuild, then a normal sync: links already held are not backfilled again", me: COACH, saved: c(50, 1), held: {},
     steps: [
       { info: info(60, 2, 500), rows: [link(400, 1, L1)],
         expect: { rebuild: true, pullFrom: c(0, 0), actions: [], save: c(500, 0) } },
       { info: info(60, 2, 520), rows: [link(510, 2, L1)],
         expect: { rebuild: false, pullFrom: c(500, 0), actions: [], save: c(520, 0) } },
+    ] },
+
+  // ---- Empty pulls ----
+  // The lead's 16 Dec decision 3: when a pull returns nothing, the starting cursor stands in for the last row, so a
+  // cursor above the horizon (a row committed after an earlier sync_info) never moves back.
+  { name: "empty pull: the starting cursor stands in for the last row, so the cursor never moves back", me: CLIENT, saved: c(90, 3), held: {},
+    steps: [
+      { info: info(0, 0, 100), rows: [row(105, 2)], expect: { rebuild: false, pullFrom: c(90, 3), actions: [], save: c(105, 2) } },
+      { info: info(0, 0, 103), rows: [], expect: { rebuild: false, pullFrom: c(105, 2), actions: [], save: c(105, 2) } },
+      { info: info(0, 0, 120), rows: [], expect: { rebuild: false, pullFrom: c(105, 2), actions: [], save: c(120, 0) } },
     ] },
 ];
 
@@ -132,7 +161,9 @@ function run(kase, rules = README) {
     const r = syncOnce({ me: kase.me, saved, held: links, info: step.info, rows: step.rows }, rules);
     saved = r.save;
     links = r.held;
-    return { rebuild: r.rebuild, pullFrom: r.pullFrom, actions: r.actions, save: r.save };
+    const out = { rebuild: r.rebuild, pullFrom: r.pullFrom, actions: r.actions, save: r.save };
+    if ("held" in step.expect) out.held = r.held;
+    return out;
   });
 }
 const passes = (kase, rules) => {
@@ -148,6 +179,10 @@ const MUTANTS = {
   "no horizon skip during a pull from (0, 0)": { skipBelowHorizonOnFullPull: false },
   "skip every backfill during a pull from (0, 0)": { skipBelowHorizonOnFullPull: "all" },
   "find the person on an ended link from the pulled row, not the link id": { clearByLinkId: false },
+  "an empty pull saves the horizon, ignoring the starting cursor": { emptyPullUsesFrom: false },
+  "no clear on sharing off": { clearOnSharingOff: false },
+  "no sharing-off clear during a pull from (0, 0)": { clearOnSharingOff: "notOnFullPull" },
+  "keeps unreturned links after a rebuild": { dropUnreturnedOnRebuild: false },
 };
 
 for (const kase of cases) {
@@ -166,17 +201,20 @@ if (toothless.length) {
 const vectors = {
   about:
     "Decision vectors for the phone side of Blackglass sync (studio/experiments/sync-client-spec/README.md), restating " +
-    "supabase/README.md at 8e294af. Generated by vectors.mjs; don't edit by hand. Synthetic ids and numbers only. " +
+    "supabase/README.md at 9eae8c4. Generated by vectors.mjs; don't edit by hand. Synthetic ids and numbers only. " +
     "A case is one phone over one or more syncs: start from `saved` and `held`, and for each step call sync_info " +
     "(`info`), pull every page from `pullFrom` (the step's `rows`, in (tx, rev) order), then compare. A port passes " +
-    "when, for every step, rebuild, pullFrom, save and the ordered actions match exactly. Carry the saved cursor and " +
-    "the phone's links into the next step. Cursors compare as the pair (tx, rev); keep both as 64-bit integers. " +
-    "Actions: pull_owner calls rpc('pull_owner', { owner, only_tables }) paging from (0, 0) without moving the saved " +
-    "cursor; clear removes what the phone holds of `person`.",
-  version: 1,
+    "when, for every step, rebuild, pullFrom, save and the ordered actions match exactly, and, when the step's " +
+    "`expect` has `held`, the phone's links after the sync match it exactly. Carry the saved cursor and the phone's " +
+    "links into the next step. Cursors compare as the pair (tx, rev). Parse and keep `tx` and `rev` as 64-bit " +
+    "integers (a `long` on Android), never as floating-point numbers. Actions: pull_owner calls rpc('pull_owner', " +
+    "{ owner, only_tables }) paging from (0, 0) without moving the saved cursor; clear removes what the phone holds of " +
+    "`person`: everything when `only_tables` is null, otherwise only those tables.",
+  version: 2,
   source: ["supabase/README.md", "supabase/migrations/20261212000000_blackglass_sync.sql"],
   notInScope:
-    "Push results, conflict handling, applying rows and tombstones, dropping synced rows on a rebuild, and paging " +
+    "Push results, conflict handling, applying rows and tombstones, dropping synced rows other than links on a " +
+    "rebuild, and paging " +
     "(the steps give every page as one list). `held` records a link's sides as the phone last saw them non-null.",
   cases: cases.map(({ name, me, saved, held: h, steps }) => ({ name, me, saved, held: h, steps })),
 };
