@@ -18,6 +18,7 @@ const OUT = fileURLToPath(new URL("./vectors.json", import.meta.url));
 // ---- Synthetic people and links -----------------------------------------------------------------------------------
 const COACH = "00000000-0000-4000-8000-00000000c0a1";
 const CLIENT = "00000000-0000-4000-8000-00000000a001";
+const GONE = "00000000-0000-4000-8000-00000000a002"; // a client whose account was deleted
 const L1 = "00000000-0000-4000-8000-0000000011a1";
 const L2 = "00000000-0000-4000-8000-0000000011a2";
 const L3 = "00000000-0000-4000-8000-0000000011a3";
@@ -127,13 +128,15 @@ const cases = [
     steps: [{ info: info(60, 2, 500), rows: [link(410, 3, L1)],
       expect: { rebuild: true, pullFrom: c(0, 0), actions: [clear(L1, CLIENT, SCREENING)], save: c(500, 0),
         held: { [L1]: held(COACH, CLIENT, true, false) } } }] },
-  // The critic's 16 Dec case: the client deleted their account and the coach's phone was offline for more than 90 days,
-  // so the ended link was purged. The rebuild doesn't return it, so the phone drops it (lead's 16 Dec decision 2) and,
-  // because it held the link as active, clears that client after the pull (lead's 17 Dec decision).
+  // The critic's 16 Dec case: a client (GONE) deleted their account and the coach's phone was offline for more than 90
+  // days, so the ended link was purged. The rebuild doesn't return it, so the phone drops it (lead's 16 Dec decision 2)
+  // and, because it held the link as active, clears that client after the pull (lead's 17 Dec decision). The coach's
+  // other client, still linked through L2, keeps their rows. (The critic's 18 Dec fix: one active link per pair, as the
+  // server's coach_links_one_active index allows, and the cleared person is never a returned link's.)
   { name: "rebuild: a held active link the pull doesn't return is dropped, and its person cleared", me: COACH, saved: c(50, 1),
-    held: { [L1]: held(COACH, CLIENT, true), [L2]: held(COACH, CLIENT, true) },
+    held: { [L1]: held(COACH, GONE, true), [L2]: held(COACH, CLIENT, true) },
     steps: [{ info: info(60, 2, 500), rows: [row(390, 1), link(410, 2, L2)],
-      expect: { rebuild: true, pullFrom: c(0, 0), actions: [clear(L1, CLIENT)], save: c(500, 0),
+      expect: { rebuild: true, pullFrom: c(0, 0), actions: [clear(L1, GONE)], save: c(500, 0),
         held: { [L2]: held(COACH, CLIENT, true) } } }] },
   { name: "rebuild: a held link that had already ended and isn't returned is dropped with no clear", me: COACH, saved: c(50, 1),
     held: { [L3]: held(COACH, CLIENT, false) },

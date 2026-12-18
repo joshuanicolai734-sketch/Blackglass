@@ -52,7 +52,9 @@ At the start of each sync the phone calls `sync_info()` and gets `purged_tx`, `p
    ended and purged with that person's account. For one the phone held as active, it also clears that person (a
    `clear` with `only_tables: null`, after the pull's own actions). Their rows are gone from the server, so the general
    drop would remove them anyway; the explicit clear keeps screening answers from staying behind in a port that gets
-   the general drop wrong, and lets the vectors check it. A link survives a rebuild only if the rebuild returns it.
+   the general drop wrong, and lets the vectors check it. A link survives a rebuild only if the rebuild returns it. The
+   person cleared this way never has a link the rebuild returned (their account is gone, and the server allows one
+   active link per coach and client), so a port may assert that.
 9. **Order:** actions happen in pull order, so a link ended and re-made in one sync clears, then backfills.
 
 The phone's links carry from one sync to the next, so a link seen again gets no second backfill. A step whose `expect`
