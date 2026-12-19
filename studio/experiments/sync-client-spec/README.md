@@ -76,13 +76,13 @@ It exits 1 when:
 
 - `decide.mjs` disagrees with a hand-written expectation;
 - `vectors.json` differs from what `vectors.mjs` gives, or is missing;
-- any of eleven deliberately wrong rule sets passes every case. Each gets one rule wrong: rebuilding at the mark,
+- any of twelve deliberately wrong rule sets passes every case. Each gets one rule wrong: rebuilding at the mark,
   saving the last row only, no new-link backfill, no sharing backfill, no horizon skip, skipping every backfill on a full
   pull, taking the person from the pulled row instead of the link id, saving the horizon on an empty pull, no clear on
-  sharing off, no sharing-off clear on a full pull, and keeping unreturned links after a rebuild.
+  sharing off, no sharing-off clear on a full pull, keeping unreturned links after a rebuild, and no clear for a held
+  active link a rebuild doesn't return.
 
-It isn't in `package.json` or CI, because both are outside this folder. The lead plans to add it to `check:tools` when
-this lands.
+`pnpm check:tools` runs it, and so does CI.
 
 ## Replay against the real SQL
 
@@ -99,7 +99,9 @@ It starts the same kind of cluster as `pnpm check:supabase` (shim, then `supabas
 
 1. **Builds the server history the case implies, with the migration's own functions.** Held links come from
    `create_invite` and `accept_invite` (then `end_link` if held as ended). A new link in a step is an invite; an ended
-   one is `end_link`, or the account's deletion when a side is null; a sharing change is `set_screening_sharing`; a row
+   one is `end_link`, or the account's deletion when a side is null (which also rewrites the ended links that account
+   was part of, so an ended link seen again with a null side is that deletion); a sharing change is
+   `set_screening_sharing`; a row
    seen again unchanged is sharing toggled and restored in one transaction; other rows are `push_changes` by their
    owner. A purge mark is another user's tombstone, backdated, then `private.purge()`. A link a rebuild leaves out is
    made purgeable the only way the server allows: the other side's account is deleted before the purge.
@@ -110,8 +112,11 @@ It starts the same kind of cluster as `pnpm check:supabase` (shim, then `supabas
    Synthetic `(tx, rev)` points are mapped to the real point written at the same place, so cursors compare in real values.
 
 A refusal (a constraint, a policy, a function returning `ok: false`, `push_changes` rejecting a row) fails the case.
-Without PostgreSQL 15+ it exits 0 with a message (`CHECK_SUPABASE_REQUIRED=1` makes that a failure). It isn't in
-`package.json`, `check:supabase` or CI; the lead decides on wiring after review.
+Only the expected refusals count: a constraint (SQLSTATE class 23) or a helper's own `raise exception` (P0001). Any
+other database error, such as a syntax error in the SQL this runner writes, is a runner bug: it stops the run and says
+so, rather than reading as impossible case data. Without PostgreSQL 15+ it exits 0 with a message
+(`CHECK_SUPABASE_REQUIRED=1` makes that a failure). `pnpm check:supabase` runs it after the policy tests, so CI does
+too.
 
 **Skipped by name (impossible for this runner by construction):** "empty pull: the starting cursor stands in for the
 last row…". Step 2's horizon (103) is below a row step 1 already pulled (105, 2). That needs a transaction held open
@@ -130,6 +135,12 @@ The phone's expected decisions don't look wrong in any of them; the server side 
 4. "rebuild: a held link that had already ended and isn't returned…": an ended link with both sides is never purged,
    so it can only be missing if the client's account was deleted, but the case then returns `row(390, 1)` owned by
    that client (`push_changes` rejects it: `unknown_owner`). The coach also couldn't see that row without an active link.
+
+**Fixed on 19 Dec (the lead, `vectors.mjs`; expectations re-derived from the README by hand):** step 5 of case 1 no
+longer returns the client's row, and step 7 returns `L1`'s rewrite as well (no action: the phone already holds it as
+ended). Cases 2 and 3 give each extra active link its own client. Case 4's missing link belongs to `GONE` (ended, then
+the account deleted), and the returned row to a client still linked through `L2`. The runner learned that a deletion
+rewrites ended links too. **Now 21 pass, 1 skipped by name.**
 
 **Shown to have teeth:**
 - On PR #9 `9b19cb6`'s `vectors.json`, the rule-8 case fails: "held link 11a2 can't exist" (the critic's 18 Dec

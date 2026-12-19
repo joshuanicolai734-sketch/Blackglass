@@ -80,11 +80,19 @@ if (owner) fs.chownSync(dir, owner.uid, owner.gid);
 const data = path.join(dir, "data");
 
 class Refused extends Error {}
+// Only the database's expected refusals count against a case: a constraint (SQLSTATE class 23) or the helpers' own
+// raise exception (P0001, which also carries ONE_ACTIVE). Anything else, such as a syntax error (class 42), is a bug
+// in this runner, and it stops the run instead of reading as impossible case data.
 function psql(db, args) {
   const r = spawnSync(path.join(bin, "psql"),
-    ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-h", dir, "-p", port, "-U", "postgres", "-d", db, ...args],
+    ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose", "-h", dir, "-p", port, "-U", "postgres", "-d", db, ...args],
     { encoding: "utf8" });
-  if (r.status !== 0) throw new Refused(r.stderr.trim().split("\n").filter((l) => /ERROR|DETAIL/.test(l)).join(" ") || r.stderr);
+  if (r.status !== 0) {
+    const detail = r.stderr.trim().split("\n").filter((l) => /ERROR|DETAIL/.test(l)).join(" ") || r.stderr;
+    const state = r.stderr.match(/ERROR:\s+([0-9A-Z]{5}):/)?.[1] ?? "";
+    if (state.startsWith("23") || state === "P0001") throw new Refused(detail);
+    throw new Error(`runner error (SQLSTATE ${state || "unknown"}), not a finding about the case: ${detail}`);
+  }
   return r.stdout.split("\n").filter(Boolean);
 }
 // One call is one transaction: psql sends a multi-statement -c string as a single query.
@@ -254,8 +262,11 @@ function buildAndRun(db, kase) {
       throw new Refused(`link ${id.slice(-4)} turns active again; no function re-activates an ended link`);
     } else if (was.active && !d.active) {
       const gone = d.coach_id === null ? was.coach_id : d.client_id === null ? was.client_id : null;
-      if (gone) { ops.push({ text: `delete from auth.users where id = ${q(gone)};` }); deleted.add(gone); }
-      else ops.push({ text: `select replay.link_end(${q("@" + id)}, ${q(d.coach_id)});` });
+      if (gone) {
+        // The same deletion may already have rewritten an earlier link in this sync.
+        if (!deleted.has(gone)) ops.push({ text: `delete from auth.users where id = ${q(gone)};` });
+        deleted.add(gone);
+      } else ops.push({ text: `select replay.link_end(${q("@" + id)}, ${q(d.coach_id)});` });
     } else if (d.active) {
       // Sharing changed, or the row was written again with nothing changed (on then off in one transaction).
       if (was.share_screening === d.share_screening) {
@@ -263,7 +274,11 @@ function buildAndRun(db, kase) {
       }
       ops.push({ text: `select replay.link_share(${q("@" + id)}, ${q(d.client_id)}, ${d.share_screening});` });
     } else {
-      throw new Refused(`link ${id.slice(-4)} is written again while ended; nothing on the server does that`);
+      // An ended link written again. The only server path is an account deletion, which nulls that side of every link
+      // the account was part of, ended ones included (on delete set null, then the stamp trigger).
+      const gone = d.coach_id === null && was.coach_id ? was.coach_id : d.client_id === null && was.client_id ? was.client_id : null;
+      if (!gone) throw new Refused(`link ${id.slice(-4)} is written again while ended, with both sides kept; nothing on the server does that`);
+      if (!deleted.has(gone)) { ops.push({ text: `delete from auth.users where id = ${q(gone)};` }); deleted.add(gone); }
     }
     linkState[id] = { coach_id: d.coach_id ?? was?.coach_id, client_id: d.client_id ?? was?.client_id,
       active: d.active, share_screening: d.share_screening };

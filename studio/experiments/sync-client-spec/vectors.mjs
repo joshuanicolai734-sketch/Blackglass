@@ -19,6 +19,10 @@ const OUT = fileURLToPath(new URL("./vectors.json", import.meta.url));
 const COACH = "00000000-0000-4000-8000-00000000c0a1";
 const CLIENT = "00000000-0000-4000-8000-00000000a001";
 const GONE = "00000000-0000-4000-8000-00000000a002"; // a client whose account was deleted
+// The server allows one active link per coach and client (coach_links_one_active), so cases with several active links
+// at once give each its own client.
+const CLIENT2 = "00000000-0000-4000-8000-00000000a003";
+const CLIENT3 = "00000000-0000-4000-8000-00000000a004";
 const L1 = "00000000-0000-4000-8000-0000000011a1";
 const L2 = "00000000-0000-4000-8000-0000000011a2";
 const L3 = "00000000-0000-4000-8000-0000000011a3";
@@ -81,12 +85,14 @@ const cases = [
       { info: info(0, 0, 240), rows: [link(235, 5, L1)],
         expect: { rebuild: false, pullFrom: c(230, 0), actions: [clear(L1, CLIENT, SCREENING)], save: c(240, 0),
           held: { [L1]: held(COACH, CLIENT, true, false) } } },
-      { info: info(0, 0, 250), rows: [row(244, 1), link(245, 6, L1, { active: false })],
+      // Once the link has ended the coach can't see the client's rows, so the pull brings only the link.
+      { info: info(0, 0, 250), rows: [link(245, 6, L1, { active: false })],
         expect: { rebuild: false, pullFrom: c(240, 0), actions: [clear(L1, CLIENT)], save: c(250, 0) } },
       { info: info(0, 0, 260), rows: [link(255, 7, L2)],
         expect: { rebuild: false, pullFrom: c(250, 0), actions: [backfill(L2, CLIENT)], save: c(260, 0) } },
-      // The client deleted their account: their side is null, so the phone finds them by the link's id.
-      { info: info(0, 0, 270), rows: [link(265, 8, L2, { client: null, active: false })],
+      // The client deleted their account: their side is null on both links, so the pull brings the ended L1 again
+      // (nothing to do, the phone already holds it as ended) and L2, whose client the phone finds by the link's id.
+      { info: info(0, 0, 270), rows: [link(265, 8, L1, { client: null, active: false }), link(265, 9, L2, { client: null, active: false })],
         expect: { rebuild: false, pullFrom: c(260, 0), actions: [clear(L2, CLIENT)], save: c(270, 0) } },
     ] },
   { name: "coach: ended and re-made in one sync clears, then backfills, in pull order", me: COACH, saved: c(290, 0),
@@ -117,12 +123,13 @@ const cases = [
 
   // ---- Pulls from (0, 0) ----
   { name: "fresh install: skip backfills for links below the horizon; a link at or above it still gets one", me: COACH, saved: c(0, 0), held: {},
-    steps: [{ info: info(0, 0, 500), rows: [row(390, 1), link(400, 1, L1), link(500, 1, L2), link(510, 1, L3)],
-      expect: { rebuild: false, pullFrom: c(0, 0), actions: [backfill(L2, CLIENT), backfill(L3, CLIENT)], save: c(510, 1) } }] },
+    steps: [{ info: info(0, 0, 500),
+      rows: [row(390, 1), link(400, 1, L1), link(500, 1, L2, { client: CLIENT2 }), link(510, 1, L3, { client: CLIENT3 })],
+      expect: { rebuild: false, pullFrom: c(0, 0), actions: [backfill(L2, CLIENT2), backfill(L3, CLIENT3)], save: c(510, 1) } }] },
   { name: "rebuild: sharing that turned on before the horizon needs no backfill; one ended clears", me: COACH, saved: c(50, 1),
-    held: { [L1]: held(COACH, CLIENT, true), [L4]: held(COACH, CLIENT, true) },
-    steps: [{ info: info(60, 2, 500), rows: [link(400, 1, L4, { active: false }), link(410, 2, L1, { share: true })],
-      expect: { rebuild: true, pullFrom: c(0, 0), actions: [clear(L4, CLIENT)], save: c(500, 0) } }] },
+    held: { [L1]: held(COACH, CLIENT, true), [L4]: held(COACH, CLIENT2, true) },
+    steps: [{ info: info(60, 2, 500), rows: [link(400, 1, L4, { client: CLIENT2, active: false }), link(410, 2, L1, { share: true })],
+      expect: { rebuild: true, pullFrom: c(0, 0), actions: [clear(L4, CLIENT2)], save: c(500, 0) } }] },
   { name: "rebuild: sharing that turned off still clears the answers; the horizon skip is for backfills only", me: COACH, saved: c(50, 1),
     held: { [L1]: held(COACH, CLIENT, true, true) },
     steps: [{ info: info(60, 2, 500), rows: [link(410, 3, L1)],
@@ -138,10 +145,13 @@ const cases = [
     steps: [{ info: info(60, 2, 500), rows: [row(390, 1), link(410, 2, L2)],
       expect: { rebuild: true, pullFrom: c(0, 0), actions: [clear(L1, GONE)], save: c(500, 0),
         held: { [L2]: held(COACH, CLIENT, true) } } }] },
+  // The link to GONE had ended before GONE deleted their account, so the phone cleared them then (rule 7). The purge
+  // then removed the link, and the rebuild doesn't return it: it's dropped, with nothing left to clear. The returned
+  // session belongs to the client the coach is still linked to through L2.
   { name: "rebuild: a held link that had already ended and isn't returned is dropped with no clear", me: COACH, saved: c(50, 1),
-    held: { [L3]: held(COACH, CLIENT, false) },
-    steps: [{ info: info(60, 2, 500), rows: [row(390, 1)],
-      expect: { rebuild: true, pullFrom: c(0, 0), actions: [], save: c(500, 0), held: {} } }] },
+    held: { [L3]: held(COACH, GONE, false), [L2]: held(COACH, CLIENT, true) },
+    steps: [{ info: info(60, 2, 500), rows: [row(390, 1), link(410, 2, L2)],
+      expect: { rebuild: true, pullFrom: c(0, 0), actions: [], save: c(500, 0), held: { [L2]: held(COACH, CLIENT, true) } } }] },
   { name: "rebuild, then a normal sync: links already held are not backfilled again", me: COACH, saved: c(50, 1), held: {},
     steps: [
       { info: info(60, 2, 500), rows: [link(400, 1, L1)],

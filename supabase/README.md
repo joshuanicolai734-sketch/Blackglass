@@ -102,6 +102,7 @@ The check runs on a throwaway local PostgreSQL 15 or later. It never touches a S
 1. It creates a temporary cluster that listens only on a socket in a temporary folder.
 2. It applies the shim, then every migration, then the tests.
 3. It removes the cluster afterwards.
+4. It then replays the phone's sync decision vectors (`studio/experiments/sync-client-spec/`) against the real functions on a second throwaway cluster. Each case's server history is built with the migration's own functions, and the real pulls must match the case.
 
 In a root shell (a container), it runs the server as the `postgres` user. Without PostgreSQL it says so and exits 0; set `CHECK_SUPABASE_REQUIRED=1` to make that a failure. The pull-order and retry checks need `dblink` (part of PostgreSQL's contrib). They are skipped, with a message, where it's missing.
 
