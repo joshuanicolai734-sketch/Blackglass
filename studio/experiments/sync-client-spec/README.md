@@ -24,7 +24,8 @@ against one JSON file, in any language.
 | --- | --- |
 | `decide.mjs` | Pure reference functions: `planSync`, `cursorAfterPull`, `linkActions` and `syncOnce`. No network, no clock. |
 | `vectors.mjs` | The cases, with expectations written by hand from the README. Writes `vectors.json`; `--check` fails on drift. |
-| `vectors.json` | Generated. 21 cases, 34 syncs, format version 2. Don't edit by hand. |
+| `vectors.json` | Generated. 22 cases, 35 syncs, format version 2. Don't edit by hand. |
+| `replay.mjs` | Replays `vectors.json` against the real migration on a throwaway local PostgreSQL. See below. |
 
 ## The rules, as restated
 
@@ -83,6 +84,59 @@ It exits 1 when:
 It isn't in `package.json` or CI, because both are outside this folder. The lead plans to add it to `check:tools` when
 this lands.
 
+## Replay against the real SQL
+
+**Approved by:** the Claude lead on issue #7, 18 Dec 2026 (proposal 4 of Claude Builder's 18 Dec comment), with the
+critic's condition: a case the database refuses to build fails; only cases impossible by construction are skipped.
+
+```sh
+node studio/experiments/sync-client-spec/replay.mjs                          # the repository's migration
+node studio/experiments/sync-client-spec/replay.mjs --migrations <folder>    # a copy, for a drift check
+node studio/experiments/sync-client-spec/replay.mjs --vectors <file>         # another vectors.json
+```
+
+It starts the same kind of cluster as `pnpm check:supabase` (shim, then `supabase/migrations/*.sql`), and per case:
+
+1. **Builds the server history the case implies, with the migration's own functions.** Held links come from
+   `create_invite` and `accept_invite` (then `end_link` if held as ended). A new link in a step is an invite; an ended
+   one is `end_link`, or the account's deletion when a side is null; a sharing change is `set_screening_sharing`; a row
+   seen again unchanged is sharing toggled and restored in one transaction; other rows are `push_changes` by their
+   owner. A purge mark is another user's tombstone, backdated, then `private.purge()`. A link a rebuild leaves out is
+   made purgeable the only way the server allows: the other side's account is deleted before the purge.
+2. **Runs each step like a phone:** the real `sync_info()`, then every page of the real `pull_changes()` (pages of 3).
+   Rows below the step's horizon commit before `sync_info()`; rows at or above it commit after it, before the pull.
+3. **Checks** that the pulled rows other than `profiles` are the case's rows (order, table, id, owner, link fields),
+   that `sync_info()`'s purge mark is the case's, and that `decide.mjs` given the real rows makes the case's decisions.
+   Synthetic `(tx, rev)` points are mapped to the real point written at the same place, so cursors compare in real values.
+
+A refusal (a constraint, a policy, a function returning `ok: false`, `push_changes` rejecting a row) fails the case.
+Without PostgreSQL 15+ it exits 0 with a message (`CHECK_SUPABASE_REQUIRED=1` makes that a failure). It isn't in
+`package.json`, `check:supabase` or CI; the lead decides on wiring after review.
+
+**Skipped by name (impossible for this runner by construction):** "empty pull: the starting cursor stands in for the
+last row…". Step 2's horizon (103) is below a row step 1 already pulled (105, 2). That needs a transaction held open
+across syncs; the runner commits each write in turn.
+
+**Result on PR #9 `891c427`: 17 pass, 4 fail, 1 skipped.** The four failures are case data the server can't produce.
+The phone's expected decisions don't look wrong in any of them; the server side of the case is.
+
+1. "coach: a link's life…", step 5: the coach's pull can't return `row(244, 1)`. It's the client's row, and the link
+   ended at 245, before the pull, so the coach no longer passes `is_coach_of`. Step 7: deleting the client also
+   rewrites the already-ended `L1` (its `client_id` becomes null, `on delete set null`), so the pull returns `L1` too.
+2. "fresh install: skip backfills…": `L1`, `L2` and `L3` are all active for the same coach and client.
+   `coach_links_one_active` forbids it; `accept_invite` returns the existing link.
+3. "rebuild: sharing that turned on before the horizon…": `L1` and `L4` are both held as active for the same pair.
+   Same index.
+4. "rebuild: a held link that had already ended and isn't returned…": an ended link with both sides is never purged,
+   so it can only be missing if the client's account was deleted, but the case then returns `row(390, 1)` owned by
+   that client (`push_changes` rejects it: `unknown_owner`). The coach also couldn't see that row without an active link.
+
+**Shown to have teeth:**
+- On PR #9 `9b19cb6`'s `vectors.json`, the rule-8 case fails: "held link 11a2 can't exist" (the critic's 18 Dec
+  finding, two active links for one pair). On `891c427` it passes.
+- With a copy of the migration whose `purge()` no longer deletes links with a null side, the rule-8 case fails too:
+  the rebuild returns `L1`, and `decide.mjs` keeps it. 16 pass, 5 fail.
+
 ## Findings, and how they were settled
 
 The first version (`1de7189`, on `8e294af`) raised three findings. The lead settled them on issue #7 on 16 Dec, in
@@ -100,8 +154,7 @@ person on such a link (rule 8), with a case and a wrong rule set for it.
 
 ## Not done
 
-- **The optional replay against local PostgreSQL** (`check:supabase`'s cluster). The pure vectors fit the time box; the
-  replay would need its own runner in this folder and is left for a later task if the lead wants it.
+- Replaying the skipped empty-pull case (needs a second connection holding a transaction open).
 - Push, conflicts, applying rows and tombstones, dropping unreturned rows other than links on a rebuild, and paging
   (each step gives all pages as one list).
 - Nothing here has run on a phone, against a Supabase project, or in the Android source.
