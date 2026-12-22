@@ -39,14 +39,31 @@ Each change gets one result, in order:
 
 | Result | What the phone does |
 | --- | --- |
-| `applied`, with `rev` | Keeps `rev` as the row's new base_rev and clears the change from the outbox. |
+| `applied`, with `rev` | Keeps `rev` as the row's new base_rev and clears the change from the outbox. A tombstone for a row the server never had comes back with `rev: null`: the phone removes the row and clears the change. |
 | `applied` with `overwrote: true` | The same. The edit landed on a newer server version; the overwritten copy is kept server-side for 30 days. |
 | `rejected`, `stale_delete`, with `server_row` | An old delete lost to a newer edit (a completed set is never lost to an old delete). Restores `server_row`. |
 | `rejected`, `duplicate_day` | That day already has a live readiness entry or check-in. Pulls and shows the server's entry. |
-| `rejected`, any other reason | Clears the change and logs it in the debug log. Reasons: `not_allowed`, `unknown_owner`, `unknown_table`, `unknown_op`, `invalid_payload`, `invalid`, `invalid_op_id`. |
+| `rejected`, any other reason | Clears the change, puts the row's server copy back on screen, and logs it in the debug log. Reasons: `not_allowed`, `unknown_owner`, `unknown_table`, `unknown_op`, `invalid_payload`, `invalid`, `invalid_op_id`. |
 | The call fails | Retries later with the same op_ids. Failures include no signal, a server error, or a lock wait. A repeated op_id returns its first result and changes nothing. |
 
 Readiness and check-ins allow one live entry per client per day. If two phones each make one offline, the later arrival keeps the day and the other becomes a tombstone.
+
+#### The outbox: several changes to one row
+
+`base_rev` is the server rev an edit started from. If a phone sends two changes to one row with the rev it last saw, the first moves the server's rev and the second looks stale. An offline create-then-delete, or edit-then-delete, is then refused as `stale_delete` and the row comes back, and an edit-then-edit logs the user's own first edit as a conflict. So:
+
+- **The phone keeps a server copy of each row**: the last version the server sent it, by pull or push result. Pulls always update the server copy. While the row has a change waiting or unanswered, the screen shows the phone's own version instead.
+- **One waiting change per row.** Before it's sent, a newer change to the same row replaces the waiting one, under a new `op_id`.
+  - **Keep the original `base_rev`:** the replacement keeps the rev the first waiting edit started from, even if a pull has since brought a newer server copy. An edit another phone made in between is then still caught, not silently overwritten.
+  - **Merge the payloads:** newer fields win, older ones stay. A coach's create-then-edit still carries the client's `owner_id`, so the programme lands with the client and doesn't become the coach's own.
+  - **Created and deleted before it was ever sent:** the change is dropped and nothing is sent.
+- **A sent change is never altered.** While it's unanswered (a failed call is retried with the same `op_id`), a newer change to that row waits. When the result comes back `applied`, the waiting change takes the returned `rev` as its `base_rev`; after any other result, it takes the server copy's rev.
+- **When the result arrives:**
+  - `applied`: the phone's version becomes the server copy, with the returned `rev`;
+  - `stale_delete`: `server_row` becomes the server copy and goes back on screen;
+  - any other rejection: the server copy goes back on screen.
+
+`studio/experiments/sync-push-spec/` will hold these as test vectors.
 
 ### Pull: `rpc('pull_changes', { since_tx, since_rev, max_rows })`
 
