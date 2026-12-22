@@ -42,6 +42,10 @@ const sha256 = (buffer) => createHash("sha256").update(buffer).digest("hex");
 // A "too many requests" message for HTTP 429 on the enquiry forms: PR #10's reviewed patch (pnpm check:enquiry).
 // A way in to the training tools (/tools): a footer link on every page with the footer, and a button on /links. Added
 // by the Claude lead on 23 Nov 2026 under Josh's go-ahead for new website tools; the header and menu are unchanged.
+// Two accessibility fixes from the critic's 22 Dec 2026 check-in, made by the Claude lead under Josh's standing
+// "do what you think is best": the home page's motion button takes its name from its visible text (WCAG 2.5.3, Label
+// in Name; v34 named it "Play the illustrative motion" while showing "Replay the sequence"), and the /links buttons get
+// 12 px of padding above and below, so three-line labels no longer touch the border at 320 and 360 px.
 const FOOTER = ['<a href="/movements">Movement Studio</a><a href="/get">Preview list</a>', '<a href="/movements">Movement Studio</a><a href="/tools">Training tools</a><a href="/get">Preview list</a>'];
 const ARROW = '<svg class="arrow" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M4 12 12 4M5.5 4H12v6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"></path></svg>';
 const HOW = `<a class="btn btn-ghost" href="/#how-it-works" data-track="links_how"><span>See how the app works<small>Real screens from the Android build</small></span>${ARROW}</a>`;
@@ -61,6 +65,9 @@ const CHANGES = {
     [".home-motion-chapter>summary>.label{flex-basis:100%;font-size:.625rem}", ".home-motion-chapter>summary>.label{flex-basis:100%;font-size:.75rem}"],
     [".home-v2 .home-demo .demo-tabs button{gap:5px;font-size:.6875rem}", ".home-v2 .home-demo .demo-tabs button{gap:5px;font-size:.75rem}"],
   ],
+  "css/index": [
+    [".link-list .btn{white-space:normal;width:100%;min-height:68px}", ".link-list .btn{white-space:normal;width:100%;min-height:68px;padding-block:12px}"],
+  ],
   "css/force-opening": [
     [".bg-force .no-js-note{font:500 11px/1.5 var(--mono)}", ".bg-force .no-js-note{font:500 12px/1.5 var(--mono)}"],
     [".bg-force .phase-controls button span{font:500 10px var(--mono);", ".bg-force .phase-controls button span{font:500 12px var(--mono);"],
@@ -70,6 +77,7 @@ const CHANGES = {
   "page/home": [
     ['<meta property="og:title" content="Blackglass — One session. Then the next."/>', `<meta property="og:title" content="${HOME_TITLE}"/>`],
     ['<meta name="twitter:title" content="Blackglass — One session. Then the next."/>', `<meta name="twitter:title" content="${HOME_TITLE}"/>`],
+    ['data-play aria-label="Play the illustrative motion"><span data-play-label>', "data-play><span data-play-label>"],
     FOOTER,
   ],
   "page/links": [

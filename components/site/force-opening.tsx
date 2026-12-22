@@ -132,7 +132,6 @@ function mountForceDemo(element: HTMLElement | null): Demo | null {
     if (mode !== shownMode) {
       setText(el["mode-label"], mode);
       setText(el["play-label"], timeline.intent ? "Pause sequence" : timeline.progress === 1 ? "Replay the sequence" : "Play the sequence");
-      setAttr(play, "aria-label", timeline.intent ? "Pause the illustrative motion" : "Play the illustrative motion");
       play.hidden = stills;
       shownMode = mode;
     }
@@ -339,7 +338,7 @@ const MARKUP = `      <h1 id="hero-title" class="sr-only">One session. Then the 
           <p class="sr-only">Illustrative example: 60 kilograms, 3 repetitions. Nothing is saved.</p>
         </div>
         <div class="demo-controls" data-controls hidden>
-          <div class="transport-row"><button class="play" type="button" data-play aria-label="Play the illustrative motion"><span data-play-label>Replay the sequence</span><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 19 19 5M5 5h14v14"/></svg></button><button class="skip-motion" type="button" data-finish>Show result</button></div>
+          <div class="transport-row"><button class="play" type="button" data-play><span data-play-label>Replay the sequence</span><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 19 19 5M5 5h14v14"/></svg></button><button class="skip-motion" type="button" data-finish>Show result</button></div>
           <div class="phase-controls" role="group" aria-label="Illustrative sequence chapters"><button type="button" data-phase-button="0"><span>01</span> Load</button><button type="button" data-phase-button="1"><span>02</span> Repeat</button><button type="button" data-phase-button="2" aria-pressed="true"><span>03</span> Record</button></div>
           <label class="scrubber"><span class="sr-only">Sequence position. Use arrow keys to move, Home for start, End for result.</span><input data-scrubber type="range" min="0" max="1000" step="1" value="1000" aria-valuetext="Record, end of illustrative sequence"><span class="time" data-time aria-hidden="true">06.4 / 06.4</span></label>
         </div>
