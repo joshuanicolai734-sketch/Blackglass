@@ -8,10 +8,17 @@
   "scripts": {
     "install:ci": "bash scripts/install-pnpm.sh",
     "dev": "node scripts/run-framework.mjs dev",
-    "build": "node scripts/run-framework.mjs build",
+    "build": "node scripts/run-framework.mjs build && node scripts/publish-static-pages.mjs",
     "start": "node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js dev --config dist/server/wrangler.json --local --persist-to .wrangler/state --ip 127.0.0.1 --inspector-port 0",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "check:hosting": "node --experimental-strip-types scripts/check-hosting.mjs",
+    "check:v34": "node --experimental-strip-types --no-warnings scripts/check-v34.mjs",
+    "check:tools": "node --experimental-strip-types --no-warnings --import ./tests/ts-resolve.mjs --test tests/tools.test.mjs && node --experimental-strip-types --no-warnings --import ./tests/ts-resolve.mjs studio/experiments/app-tools-spec/vectors.mjs --check && node studio/experiments/sync-client-spec/vectors.mjs --check",
+    "check:enquiry": "ENQUIRY_SOURCE=public/site.js node --test tests/enquiry-feedback.test.mjs tests/enquiry-regression.test.mjs",
+    "check:supabase": "node scripts/check-supabase.mjs && node studio/experiments/sync-client-spec/replay.mjs",
+    "cf:migrate": "wrangler d1 migrations apply DB --remote --config dist/server/wrangler.json",
+    "cf:deploy": "wrangler deploy --config dist/server/wrangler.json"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
