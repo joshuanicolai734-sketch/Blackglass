@@ -57,11 +57,14 @@ Readiness and check-ins allow one live entry per client per day. If two phones e
   - **Keep the original `base_rev`:** the replacement keeps the rev the first waiting edit started from, even if a pull has since brought a newer server copy. An edit another phone made in between is then still caught, not silently overwritten.
   - **Merge the payloads:** newer fields win, older ones stay. A coach's create-then-edit still carries the client's `owner_id`, so the programme lands with the client and doesn't become the coach's own.
   - **Created and deleted before it was ever sent:** the change is dropped and nothing is sent.
-- **A sent change is never altered.** While it's unanswered (a failed call is retried with the same `op_id`), a newer change to that row waits. When the result comes back `applied`, the waiting change takes the returned `rev` as its `base_rev`; after any other result, it takes the server copy's rev.
-- **When the result arrives:**
-  - `applied`: the phone's version becomes the server copy, with the returned `rev`;
-  - `stale_delete`: `server_row` becomes the server copy and goes back on screen;
-  - any other rejection: the server copy goes back on screen.
+- **A sent change is never altered.** While it's unanswered (a failed call is retried with the same `op_id`), a newer change to that row waits.
+  - When the result comes back `applied`, the waiting change takes the returned `rev` as its `base_rev`.
+  - After a rejection, the waiting change keeps the rejected change's `base_rev`, so another phone's edit in between is still caught.
+  - If the rejected change was a create and the phone has no server copy, the waiting change is dropped too. Otherwise it would create the row afresh, possibly under the wrong owner.
+- **When the result arrives,** it replaces the server copy only if its rev is newer than the copy the phone holds. A retried `op_id` returns its first result, and a pull may already have brought something newer.
+  - `applied`: the phone's version becomes the server copy, with the returned `rev`, unless the phone already holds a newer server copy. That newer copy then goes on screen.
+  - `stale_delete`: `server_row` becomes the server copy, if it's newer, and the server copy goes back on screen.
+  - Any other rejection: the server copy goes back on screen.
 
 `studio/experiments/sync-push-spec/` will hold these as test vectors.
 
