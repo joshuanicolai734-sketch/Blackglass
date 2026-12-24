@@ -46,6 +46,8 @@ const sha256 = (buffer) => createHash("sha256").update(buffer).digest("hex");
 // "do what you think is best": the home page's motion button takes its name from its visible text (WCAG 2.5.3, Label
 // in Name; v34 named it "Play the illustrative motion" while showing "Replay the sequence"), and the /links buttons get
 // 12 px of padding above and below, so three-line labels no longer touch the border at 320 and 360 px.
+// From the critic's 23 Dec check-in, the same way: Movement Studio's 0.5× button is named "0.5× speed" (WCAG 2.5.3;
+// v34 named it "Half-speed playback"). It's on the page once per movement, so that change lists its count.
 const FOOTER = ['<a href="/movements">Movement Studio</a><a href="/get">Preview list</a>', '<a href="/movements">Movement Studio</a><a href="/tools">Training tools</a><a href="/get">Preview list</a>'];
 const ARROW = '<svg class="arrow" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M4 12 12 4M5.5 4H12v6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"></path></svg>';
 const HOW = `<a class="btn btn-ghost" href="/#how-it-works" data-track="links_how"><span>See how the app works<small>Real screens from the Android build</small></span>${ARROW}</a>`;
@@ -87,10 +89,13 @@ const CHANGES = {
   ],
 };
 for (const page of ["movements", "coaching", "coaching_sent", "get", "get_joined", "privacy", "this-page-does-not-exist"]) CHANGES[`page/${page}`] = [FOOTER];
+CHANGES["page/movements"].push(['aria-pressed="false" aria-label="Half-speed playback">0.5×</button>', 'aria-pressed="false" aria-label="0.5× speed">0.5×</button>', 3]);
+// Each change is [from, to] or [from, to, times]: `from` must appear in the snapshot exactly that many times (once by
+// default), and every appearance is replaced.
 function withChanges(key, text) {
-  for (const [from, to] of CHANGES[key] ?? []) {
-    assert.equal(text.split(from).length - 1, 1, `${key}: v34 should contain this exactly once: ${from}`);
-    text = text.replace(from, () => to);
+  for (const [from, to, times = 1] of CHANGES[key] ?? []) {
+    assert.equal(text.split(from).length - 1, times, `${key}: v34 should contain this exactly ${times === 1 ? "once" : `${times} times`}: ${from}`);
+    text = text.split(from).join(to);
   }
   return text;
 }

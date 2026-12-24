@@ -358,7 +358,7 @@ export function MovementStudio() {
                     engage(); const next = speed === 1 ? 0.5 : 1; setSpeed(next);
                     if (videos.current[active]) videos.current[active]!.playbackRate = next;
                     announce(next === 0.5 ? "Half-speed playback." : "Normal-speed playback.");
-                  }} aria-label="Half-speed playback">0.5×</button>
+                  }} aria-label="0.5× speed">0.5×</button>
                   <span className="label ms-state">{loading ? "Loading" : playing ? "Playing" : "Paused"}</span>
                 </div>
                 <div className="ms-scrub">

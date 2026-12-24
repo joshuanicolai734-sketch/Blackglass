@@ -54,6 +54,7 @@ function mountForceDemo(element: HTMLElement | null): Demo | null {
   let lastTime: number | null = null;
   let destroyed = false;
   let started = false; // autoplay has had its one chance (or a scroll showed the result first)
+  let visitorPlayed = false; // the visitor pressed Play: scrolling never skips a sequence they started
   let shownPhase = -1;
   let shownLayout = "";
   let shownMode = "";
@@ -177,6 +178,7 @@ function mountForceDemo(element: HTMLElement | null): Demo | null {
   }
   function start() {
     if (stills) return;
+    visitorPlayed = true;
     setHandoff("pending");
     timeline.play();
     sync();
@@ -241,9 +243,9 @@ function mountForceDemo(element: HTMLElement | null): Demo | null {
   listen(reducedMotion, "change", syncStills);
   if (connection?.addEventListener) listen(connection, "change", syncStills);
 
-  // Scrolling on before the opening has played skips straight to the result.
+  // Scrolling on before the opening has played skips straight to the result, unless the visitor started it.
   const skipOnScroll = () => {
-    if (!productOpening || handoffState !== "pending" || window.scrollY <= 24) return;
+    if (!productOpening || visitorPlayed || handoffState !== "pending" || window.scrollY <= 24) return;
     started = true;
     setHandoff("still");
     timeline.finish();
